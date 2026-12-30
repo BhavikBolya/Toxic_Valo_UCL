@@ -1,3 +1,5 @@
+import { currentUclSeason } from "../server/fixture.js";
+
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions";
 const ESPN_V2 = "https://site.api.espn.com/apis/v2/sports/soccer/uefa.champions";
 
@@ -19,8 +21,7 @@ type Response = {
 
 function validSeason(value: unknown): value is number {
   const season = Number(value);
-  const current = new Date().getUTCFullYear();
-  return Number.isInteger(season) && season >= current - 1 && season <= current + 1;
+  return Number.isInteger(season) && season >= 2000 && season <= currentUclSeason();
 }
 
 function teamShape(team: any) {
@@ -72,6 +73,7 @@ async function loadFixtures(season: number) {
 
   const eventMap = new Map<number, any>();
   const parseEvent = (event: any) => {
+    if (Number(event.season?.year) !== season) return null;
     const competition = event.competitions?.[0];
     const competitors = competition?.competitors || [];
     const home = competitors.find((competitor: any) => competitor.homeAway === "home");
@@ -113,26 +115,25 @@ async function loadFixtures(season: number) {
     }
   }
 
-  const discoveryDates = new Set<string>();
-  for (let offset = 0; offset < 14; offset += 1) {
-    const date = new Date(Date.now() + offset * 24 * 60 * 60 * 1000);
-    discoveryDates.add(date.toISOString().slice(0, 10).replace(/-/g, ""));
-  }
-  for (let day = 19; day <= 27; day += 1) {
-    discoveryDates.add(`2027${"01"}${String(day).padStart(2, "0")}`);
-  }
-
-  await Promise.all([...discoveryDates].map(async (date) => {
-    try {
-      const payload = await fetchJson(`${ESPN_SITE}/scoreboard?dates=${date}`);
-      for (const event of payload.events || []) {
-        const fixture = parseEvent(event);
-        if (fixture) eventMap.set(Number(event.id), fixture);
-      }
-    } catch {
-      // One unavailable matchday must not discard the fixtures already found.
+  if (season === currentUclSeason()) {
+    const discoveryDates = new Set<string>();
+    for (let offset = 0; offset < 14; offset += 1) {
+      const date = new Date(Date.now() + offset * 24 * 60 * 60 * 1000);
+      discoveryDates.add(date.toISOString().slice(0, 10).replace(/-/g, ""));
     }
-  }));
+
+    await Promise.all([...discoveryDates].map(async (date) => {
+      try {
+        const payload = await fetchJson(`${ESPN_SITE}/scoreboard?dates=${date}`);
+        for (const event of payload.events || []) {
+          const fixture = parseEvent(event);
+          if (fixture) eventMap.set(Number(event.id), fixture);
+        }
+      } catch {
+        // One unavailable matchday must not discard the fixtures already found.
+      }
+    }));
+  }
 
   const fixtures = [...eventMap.values()].sort((a: any, b: any) => (a.date || "").localeCompare(b.date || ""));
 
@@ -200,7 +201,8 @@ export default async function handler(req: Request, res: Response) {
       return res.status(200).json({ teams: await loadTeams(season) });
     }
     if (resource === "standings") {
-      const payload = await fetchJson(`${ESPN_V2}/standings`);
+      const season = Number(req.query?.season);
+      const payload = await fetchJson(`${ESPN_V2}/standings?season=${season}`);
       return res.status(200).json({ standings: standingRows(payload) });
     }
     if (resource === "squad" || resource === "squad-v2") {

@@ -33,6 +33,10 @@ Vercel caches successful responses through `s-maxage` and `stale-while-revalidat
 
 The ESPN roster endpoint returns player identity and roster details, including player ID, display/full name, a position object (display name and abbreviation), jersey number, and additional public fields such as age, nationality, measurements, status/injury data, and statistics. The app only forwards the fields needed for this feature: player ID, name, position, position abbreviation, and jersey number. Squad pickers group players in goalkeeper, defender, midfielder, forward, then other order. ESPN can omit a position for some roster entries; those appear under **Other players**.
 
+### Seasons and archived leaderboards
+
+The season selector defaults to the active UCL season and lists only that season plus seasons that have saved predictions. The selected season applies to fixtures, standings, and the friends leaderboard; points are never added into a cross-season total. Existing predictions created before season tags are added to the active season the first time they are read, and new predictions store their ESPN season. A season appears in the archive once any friend has saved a prediction for it. Historical standings are requested from ESPN for the selected season, and historical fixture data is kept separate from current-season scoreboard results.
+
 ## Shared predictions and friend-code sign-in
 
 The app uses Firebase Admin on the server to store shared predictions in Firestore. Each friend chooses their app name and enters their own reusable friend code. They can use the same code on their PC, phone, and other devices; each browser gets its own signed, HTTP-only session cookie. The browser never receives Firebase service-account credentials.
@@ -68,7 +72,7 @@ npm run dev -- --host 127.0.0.1
 
 ## Tests
 
-Run the scoring, prediction validation, reusable-code, and session tests with:
+Run the scoring, prediction validation, reusable-code, session, kickoff deadline, and historical ESPN season tests with:
 
 ```powershell
 npm test

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import storage from "./storage";
 import {
   currentUclSeason,
@@ -13,7 +13,7 @@ import {
   type UclTeam,
 } from "./football";
 import { calculatePoints, actualResult } from "./scoring";
-import { predictionKey, type Predictions } from "./predictions";
+import { availablePredictionSeasons, predictionKey, type Predictions } from "./predictions";
 import { COLORS, USERS } from "./users";
 
 const EMPTY_DATA: UclData = { fixtures: [], teams: [], standings: [], season: currentUclSeason(), lastUpdated: 0 };
@@ -75,6 +75,7 @@ async function readApiResponse(response: Response): Promise<Record<string, unkno
 }
 
 export default function App() {
+  const activeSeason = currentUclSeason();
   const [user, setUser] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [loginName, setLoginName] = useState("");
@@ -83,6 +84,7 @@ export default function App() {
   const [loginError, setLoginError] = useState("");
   const [view, setView] = useState<View>("matches");
   const [matchTab, setMatchTab] = useState<MatchTab>("upcoming");
+  const [selectedSeason, setSelectedSeason] = useState(activeSeason);
   const [data, setData] = useState<UclData>(EMPTY_DATA);
   const [predictions, setPredictions] = useState<Predictions>({});
   const [loading, setLoading] = useState(true);
@@ -104,18 +106,24 @@ export default function App() {
 
   const teams = useMemo(() => new Map(data.teams.map((team) => [String(team.id), team])), [data.teams]);
   const refreshFootball = useCallback(async (force = false) => {
+    const requestVersion = ++dataRequestVersion.current;
     if (force) setRefreshing(true);
     try {
-      const fresh = await fetchUclData(currentUclSeason(), force);
+      const fresh = await fetchUclData(selectedSeason, force);
+      if (requestVersion !== dataRequestVersion.current) return;
       setData(fresh);
       setFootballError("");
     } catch (error) {
-      setFootballError(error instanceof Error ? error.message : "Could not load live UCL data.");
+      if (requestVersion === dataRequestVersion.current) {
+        setFootballError(error instanceof Error ? error.message : "Could not load live UCL data.");
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestVersion === dataRequestVersion.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }, [selectedSeason]);
   const refreshSharedPredictions = useCallback(async (matchId?: string) => {
     const result = await storage.get("ucl_preds", matchId);
     const latest: Predictions = result.value ? JSON.parse(result.value) : {};
@@ -330,6 +338,7 @@ export default function App() {
         hs: Number(homeScore),
         as: Number(awayScore),
         scorers,
+        season: selectedSeason,
         user,
         matchId: selected.id,
         home: selected.home,
@@ -377,6 +386,26 @@ export default function App() {
     }
     return { name, points, played, predicted, slams };
   }).sort((a, b) => b.points - a.points || b.slams - a.slams), [data.fixtures, predictions, scoreEvents]);
+  const seasonOptions = useMemo(
+    () => availablePredictionSeasons(predictions, activeSeason),
+    [activeSeason, predictions],
+  );
+  const selectSeason = (season: number) => {
+    if (season === selectedSeason) return;
+    dataRequestVersion.current += 1;
+    setSelectedSeason(season);
+    setData({ ...EMPTY_DATA, season });
+    setLoading(true);
+    setRefreshing(false);
+    setFootballError("");
+    setSelectedMatch(null);
+    setWinner("");
+    setHomeScore("");
+    setAwayScore("");
+    setScorers([]);
+    setSquadTeam(null);
+    setMatchTab("upcoming");
+  };
 
   const visibleMatches = data.fixtures
     .filter((match) => matchTab === "upcoming" ? match.status !== "finished" : match.status === "finished")
@@ -453,6 +482,16 @@ export default function App() {
     </header>
     <section style={{ maxWidth: 720, margin: "auto", padding: "12px 14px" }}>
       {(footballError || storageWarning || sessionWarning) && <div role="alert" style={{ ...panel, marginBottom: 10, color: "#ffb74d", fontSize: 11 }}>{footballError && <div><strong>Live UCL data unavailable:</strong> {footballError}</div>}{storageWarning && <div><strong>Prediction storage:</strong> {storageWarning}</div>}{sessionWarning && <div><strong>Session:</strong> {sessionWarning}</div>}</div>}
+      <div style={{ ...panel, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 10 }}>
+        <label style={{ display: "grid", gap: 4, color: "#9fa8da", fontSize: 10 }}>SEASON
+          <select value={selectedSeason} onChange={(event) => selectSeason(Number(event.target.value))} style={{ ...button, minWidth: 145, textAlign: "left", fontSize: 12 }}>
+            {seasonOptions.map((season) => <option key={season} value={season}>{season}/{String(season + 1).slice(-2)}{season === activeSeason ? " · Current" : ""}</option>)}
+          </select>
+        </label>
+        <span style={{ color: "#7986cb", fontSize: 10, textAlign: "right" }}>
+          {selectedSeason === activeSeason ? "Current UCL season" : "Archive · this season only"}
+        </span>
+      </div>
       <nav style={{ display: "flex", gap: 4, marginBottom: 12 }}>
         {(["matches", "standings", "leaderboard"] as View[]).map((item) => <button key={item} onClick={() => {
           setView(item);

@@ -56,7 +56,7 @@ In local development, the Vite middleware in `vite.config.ts` adapts `/api/espn`
 | File | Responsibility |
 |---|---|
 | `main.tsx` | React entry point; renders `App` in `React.StrictMode`. |
-| `App.tsx` | Main screen and UI state: session restore/renewal, friend-code login/logout, fixture refresh, prediction form, shared prediction load/save, match details, standings, and leaderboard. |
+| `App.tsx` | Main screen and UI state: session restore/renewal, friend-code login/logout, season selection, fixture refresh, prediction form, shared prediction load/save, match details, standings, and season-specific leaderboard. |
 | `football.ts` | UCL client-side types, current-season calculation, API calls to `/api/espn`, localStorage caching/fallback, and grouping of squad players by position. |
 | `scoring.ts` | Pure scoring implementation: maps finished-match outcomes and actual scorers to points. |
 | `predictions.ts` | Prediction types, key/document-ID helpers, strict prediction validation, and Firestore-document-to-app-map conversion. |
@@ -68,8 +68,8 @@ In local development, the Vite middleware in `vite.config.ts` adapts `/api/espn`
 | File | Responsibility |
 |---|---|
 | `auth.ts` | `GET` checks and renews the session; `POST` handles login/logout, same-origin check, input validation, rate limiting, friend-code verification, and cookie issue/clear. |
-| `db.ts` | Authenticated prediction read/write endpoint. Renews valid sessions, validates data, and only creates immutable records for the session's own name. |
-| `espn.ts` | ESPN proxy for fixtures, teams, standings, rosters, and match scorer events. Adds public cache headers and maps provider payloads to app types, including squad position and jersey fields. |
+| `db.ts` | Authenticated prediction read/write endpoint. Renews valid sessions, validates data, adds a season tag to legacy records on first read, and only creates immutable picks for the session's own name. |
+| `espn.ts` | ESPN proxy for season-specific fixtures, teams, standings, rosters, and match scorer events. Adds public cache headers and maps provider payloads to app types, including squad position and jersey fields. |
 
 ### Server helpers: `server/`
 
@@ -89,9 +89,10 @@ In local development, the Vite middleware in `vite.config.ts` adapts `/api/espn`
 | File | Coverage |
 |---|---|
 | `scoring.test.mjs` | Finished/live gate, result points, exact-score bonus, draws, scorer matching, duplicate scorer handling, and Grand Slam. |
-| `predictions.test.mjs` | Prediction-document mapping and rejection of malformed, misnamed, or score-inconsistent records. |
+| `predictions.test.mjs` | Prediction-document mapping, season-option filtering, and rejection of malformed, misnamed, or score-inconsistent records. |
 | `session.test.mjs` | Valid session acceptance, 400-day cookie/token lifetime and security flags, payload tampering rejection, and expiry rejection. |
 | `fixture.test.mjs` | ESPN fixture-summary parsing, malformed data rejection, and timezone-independent kickoff cutoff behavior. |
+| `espn.test.mjs` | Historical standings requests and season isolation for archived fixture data. |
 | `invites.test.mjs` | Reusable-code sign-in behavior and rejection of incorrect name/code pairs. |
 | `squad.test.mjs` | Position-order grouping and fallback for unknown roster positions. |
 
@@ -99,16 +100,16 @@ In local development, the Vite middleware in `vite.config.ts` adapts `/api/espn`
 
 ### 4.1 Loading live football data
 
-1. `App` starts `fetchUclData(currentUclSeason())` and refreshes it every five minutes while the page is open.
+1. `App` defaults to `currentUclSeason()` and refreshes the selected season's data every five minutes while the page is open.
 2. `currentUclSeason()` treats July–December UTC as the season start year and January–June as the preceding year.
-3. `football.ts` requests fixture, standings, and team resources from `/api/espn` in parallel.
+3. The global season selector offers the active season and any previous season with stored predictions. `football.ts` requests fixture, standings, and team resources from `/api/espn` in parallel for the selected season.
 4. `api/espn.ts` talks to ESPN. It maps the provider's raw structures to:
    - `UclTeam`: IDs, display name, abbreviation, country placeholder, logo.
    - `UclMatch`: provider fixture ID, home/away IDs, UTC date, stage, status, nullable scores.
    - `UclStanding`: rank and played/win/draw/loss/goal/points fields.
    - `SquadPlayer`: player ID, display name, position label/abbreviation, and jersey number. ESPN's raw roster response also carries other public profile/statistics fields, which the app does not forward.
-5. The fixtures resource obtains the UCL team list, calls each team's season schedule, and also checks scoreboard dates to discover matches. Event IDs are used to deduplicate fixtures.
-6. API responses use `s-maxage` and `stale-while-revalidate`; the browser separately caches resources in localStorage. Browser TTLs are 30 minutes for fixtures, 6 hours for standings, 24 hours for teams/squads, and 30 days for scorer events.
+5. The fixtures resource obtains the UCL team list and calls each team's season schedule. It adds a rolling 14-day scoreboard discovery only for the active season; events are filtered by ESPN season year before merging. Event IDs are used to deduplicate fixtures.
+6. The standings resource passes the selected season to ESPN. API responses use `s-maxage` and `stale-while-revalidate`; the browser separately caches resources in localStorage. Browser TTLs are 30 minutes for fixtures, 6 hours for standings, 24 hours for teams/squads, and 30 days for scorer events.
 7. When a network request fails but a browser cache exists, `football.ts` returns the cached value even if it is older than its normal TTL. The `lastUpdated` timestamp reflects the cached snapshot.
 
 ESPN's endpoints are public and unofficial, not a contracted or versioned API. Their availability and response schema can change.
@@ -144,6 +145,7 @@ Prediction fields:
   hs: number,        // predicted home score
   as: number,        // predicted away score
   scorers: [{ name, team, goals }],
+  season: number,    // ESPN UCL season start year
   user: string,      // must equal the authenticated session name
   matchId: string,
   home: string,      // team ID
@@ -158,14 +160,16 @@ Firestore collection and IDs:
 
 The former `ucl/ucl_preds` document is not migrated or read by this version. New predictions go only to `ucl_predictions`.
 
-`GET /api/db?key=ucl_preds` requires a valid session and returns a JSON response whose `value` is itself a JSON-encoded prediction map. `storage.ts` parses that value. Adding `matchId` to the query asks Firestore for only that fixture's predictions (up to the eight known members); omitting it returns the full collection.
+`GET /api/db?key=ucl_preds` requires a valid session and returns a JSON response whose `value` is itself a JSON-encoded prediction map. `storage.ts` parses that value. Adding `matchId` to the query asks Firestore for only that fixture's predictions (up to the eight known members); omitting it returns the full collection. Prediction documents created before season tagging are assigned the active season on first read; this is a metadata-only migration and does not change locked picks.
+
+The season selector applies to fixtures, standings, and the leaderboard. New prediction documents store the ESPN season year and the server checks it against the official fixture summary. The leaderboard only totals fixtures for the selected season, never all seasons together. The active season is always listed; previous seasons appear only when at least one saved prediction has that season.
 
 `POST /api/db` expects `{ action: "set", key: "ucl_preds", value: "<JSON prediction map>" }`. The server:
 
 1. Verifies the session and same-origin request.
 2. Validates the submitted records belonging to the signed-in name; other names are ignored.
 3. Reads and validates the existing collection.
-4. Requires exactly one new own prediction, verifies the fixture ID and teams against ESPN's current UCL event summary, and rejects it unless the server received the request before the fixture kickoff.
+4. Requires exactly one new own prediction, verifies the fixture ID, season, and teams against ESPN's current UCL event summary, and rejects it unless the server received the request before the fixture kickoff.
 5. Rejects edits to an existing prediction and writes via Firestore `create()` so simultaneous duplicate submissions cannot overwrite a record.
 
 Firestore Admin bypasses Firestore Rules, so the endpoint's session, ownership, schema, and immutability checks are essential.
@@ -215,34 +219,26 @@ npm audit
 
 What each check proves:
 
-- `npm test`: pure scoring, prediction mapping/validation, reusable-code checks, session-signature behavior, and squad-position grouping.
+- `npm test`: pure scoring, prediction mapping/validation, reusable-code checks, session-signature behavior, squad-position grouping, and season-specific ESPN behavior.
 - `npx tsc --noEmit`: static type-check of frontend, API functions, server helpers, and Vite config.
 - `npm run build`: Vite browser build only. It does **not** by itself prove Vercel's Node function packaging/runtime resolution.
 - `npm audit`: known dependency advisories for the lockfile at check time.
 
-Recent verification during this review: the scoring/auth/squad changes were validated with the test suite, type-check, and Vite build; `npm audit` reported zero vulnerabilities at the prior audit. The API imports were additionally bundled with esbuild during the earlier Vercel ESM fix. Production Firestore behavior still depends on the deployed environment variables and Firebase permissions.
+Recent verification: tests, TypeScript checking, Vite build, and API bundle checks pass. The most recent recorded `npm audit` reported zero vulnerabilities. Production behavior still depends on the deployed environment variables and Firebase permissions.
 
 ## 7. Review findings and recommended next work
 
 These are code-level observations, not claims that the current production deployment is failing.
 
-### High priority: enforce prediction deadlines on the server
+### Implemented: enforce prediction deadlines on the server
 
-The UI only offers prediction entry for matches whose client-side status is `upcoming`, but `api/db.ts` does not independently confirm that the submitted `matchId` is a real UCL fixture or that kickoff has not started. An authenticated user can bypass the UI and POST a valid-shaped record for an arbitrary or already-started match.
-
-**Next step:** validate match ID, team IDs, fixture status, and a server-side lock time against trusted fixture data before writing. Define how to handle postponed matches and provider outages. Keep the UI check for usability, but do not rely on it for game integrity.
+`api/db.ts` validates the submitted fixture and teams against ESPN's current UCL event summary and rejects saves received at or after kickoff using server time. Postponed, canceled, suspended, malformed, or unverifiable events fail closed. The UI shows kickoff in each device's local timezone; `test/fixture.test.mjs` covers event parsing and timezone-independent cutoff comparisons.
 
 ### High priority: use high-entropy friend codes
 
 Codes are compared in constant time, and attempts are rate-limited to 30 per IP per 15 minutes. Codes are reusable and configured as plaintext in Vercel's server-only environment variables; a weak code is easier to guess online, and anyone who can read the environment can impersonate that friend.
 
 **Next step:** use long random codes (ideally at least 128 bits of randomness, encoded as readable text) and keep them private. If simple codes remain a requirement, treat them as convenience-only access protection, not strong identity proof.
-
-### Medium priority: remove the season-specific fixture date patch
-
-`api/espn.ts` adds January 19–27, 2027 to fixture discovery as literal dates. This helps the current season's known match window but will not generalize to later seasons or a changed schedule.
-
-**Next step:** derive discovery dates from the requested season/competition schedule or a bounded date range, rather than a hard-coded calendar window.
 
 ### Medium priority: make partial ESPN fixture failures visible
 
@@ -258,14 +254,13 @@ The app only fetches actual scorers for a finished match after the user opens th
 
 ### Medium priority: test the Vercel functions as functions
 
-Current tests do not exercise Firestore transactions, `/api/auth`, `/api/db`, ESPN response mapping, or actual Vercel function packaging. Vite's production build only builds the browser bundle; it did not catch the earlier server ESM import failures.
+Current tests do not exercise Firestore writes or `/api/auth` and `/api/db` end to end. `espn.test.mjs` does exercise season-specific standings and fixture filtering with mocked ESPN responses. Vite's production build only builds the browser bundle; it did not catch the earlier server ESM import failures.
 
 **Next step:** add a repeatable API bundle/import smoke check to CI, plus handler tests with mocked Firestore and ESPN responses. Keep one production smoke test for cookie, shared read, and one prediction write; use a separate Firebase project for safe writes.
 
 ### Lower priority / follow-up checks
 
 - **Canceled/postponed status precedence:** fixture parsing treats generic `state === "post"` as finished before checking explicit postponed/canceled status names. Verify real ESPN payloads; if a canceled event has `state: "post"`, it will be misclassified.
-- **Standings season parameter:** the endpoint validates a requested season, but the ESPN standings URL itself is not season-qualified. Current UI requests the current season; historical-season lookup would not necessarily return historical standings.
 - **Stale fallback visibility:** localStorage cache is returned on any fetch failure regardless of age. The timestamp is shown, but the UI does not clearly label the data as stale.
 - **Dependency runtime metadata:** the local Node version observed during review was 24.11.1, while a transitive `@firebase/util` package declared Node `>=24.12.0` and produced an `EBADENGINE` warning during install. Builds/tests worked and audit was clean, but confirm Vercel's configured runtime meets the dependency engine requirement or select compatible dependency versions.
 - **Provider schema assumptions:** ESPN response parsing uses several `any` values and assumes field names/status values. Keep a few sanitized real payload fixtures in tests so provider changes fail visibly.

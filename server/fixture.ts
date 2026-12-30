@@ -2,11 +2,17 @@ const ESPN_UCL_SUMMARY = "https://site.api.espn.com/apis/site/v2/sports/soccer/u
 
 export type UclFixtureTiming = {
   kickoffAt: number;
+  season: number;
   home: string;
   away: string;
   status: string;
   state: string;
 };
+
+export function currentUclSeason(now: Date = new Date()): number {
+  const calendarYear = now.getUTCFullYear();
+  return now.getUTCMonth() >= 6 ? calendarYear : calendarYear - 1;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22,6 +28,8 @@ export function parseUclFixtureSummary(payload: unknown, expectedFixtureId: numb
   }
   const kickoffAt = Date.parse(competition.date);
   if (!Number.isFinite(kickoffAt)) throw new Error("ESPN returned an invalid kickoff time.");
+  const season = isRecord(payload.header.season) ? Number(payload.header.season.year) : Number.NaN;
+  if (!Number.isInteger(season) || season < 2000) throw new Error("ESPN did not provide a valid UCL season.");
 
   const competitors = Array.isArray(competition.competitors) ? competition.competitors : [];
   const home = competitors.find((competitor) => isRecord(competitor) && competitor.homeAway === "home");
@@ -37,6 +45,7 @@ export function parseUclFixtureSummary(payload: unknown, expectedFixtureId: numb
   const statusType = isRecord(status.type) ? status.type : {};
   return {
     kickoffAt,
+    season,
     home: homeId,
     away: awayId,
     status: typeof statusType.name === "string" ? statusType.name : "",

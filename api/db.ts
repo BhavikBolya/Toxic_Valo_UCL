@@ -6,7 +6,7 @@ import {
 } from "../src/predictions.js";
 import { USERS } from "../src/users.js";
 import { getAdminFirestore } from "../server/firebaseAdmin.js";
-import { fetchUclFixtureTiming, isBeforeKickoff } from "../server/fixture.js";
+import { currentUclSeason, fetchUclFixtureTiming, isBeforeKickoff } from "../server/fixture.js";
 import type { ApiRequest, ApiResponse } from "../server/http.js";
 import { isSameOrigin } from "../server/http.js";
 import { createSession, requestIsSecure, sessionName, setSessionCookie } from "../server/session.js";
@@ -17,14 +17,36 @@ type DbBody = {
   value?: unknown;
 };
 
+type StoredPredictionDocument = {
+  id: string;
+  data: unknown;
+  updateSeason: (season: number) => Promise<unknown>;
+};
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+async function mapStoredPredictionDocuments(documents: StoredPredictionDocument[]) {
+  const activeSeason = currentUclSeason();
+  const updates: Array<Promise<unknown>> = [];
+  const normalized = documents.map((document) => {
+    if (!isRecord(document.data) || document.data.season !== undefined) {
+      return { id: document.id, data: document.data };
+    }
+    updates.push(document.updateSeason(activeSeason));
+    return { id: document.id, data: { ...document.data, season: activeSeason } };
+  });
+  const predictions = mapPredictionDocuments(normalized);
+  await Promise.all(updates);
+  return predictions;
 }
 
 function samePrediction(left: Prediction, right: Prediction): boolean {
   return left.winner === right.winner &&
     left.hs === right.hs &&
     left.as === right.as &&
+    left.season === right.season &&
     left.user === right.user &&
     left.matchId === right.matchId &&
     left.home === right.home &&
@@ -80,9 +102,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const snapshot = typeof matchId === "string"
         ? await predictionsCollection.where("matchId", "==", matchId).limit(USERS.length).get()
         : await predictionsCollection.get();
-      const predictions = mapPredictionDocuments(snapshot.docs.map((document) => ({
+      const predictions = await mapStoredPredictionDocuments(snapshot.docs.map((document) => ({
         id: document.id,
         data: document.data(),
+        updateSeason: (season) => document.ref.update({ season }),
       })));
       return res.status(200).json({ key, value: JSON.stringify(predictions) });
     }
@@ -114,9 +137,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const snapshot = await predictionsCollection.get();
-    const existing = mapPredictionDocuments(snapshot.docs.map((document) => ({
+    const existing = await mapStoredPredictionDocuments(snapshot.docs.map((document) => ({
       id: document.id,
       data: document.data(),
+      updateSeason: (season) => document.ref.update({ season }),
     })));
     const newPredictions: Prediction[] = [];
     for (const prediction of ownPredictions) {
@@ -144,8 +168,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       const detail = error instanceof Error ? error.message : "Unknown ESPN verification error.";
       return res.status(503).json({ error: `Could not verify the UCL kickoff time; no prediction was saved. ${detail}` });
     }
-    if (fixture.home !== prediction.home || fixture.away !== prediction.away) {
-      return res.status(400).json({ error: "Prediction teams do not match the official UCL fixture." });
+    if (
+      fixture.season !== prediction.season ||
+      fixture.home !== prediction.home ||
+      fixture.away !== prediction.away
+    ) {
+      return res.status(400).json({ error: "Prediction season or teams do not match the official UCL fixture." });
     }
     if (
       fixture.state !== "pre" ||

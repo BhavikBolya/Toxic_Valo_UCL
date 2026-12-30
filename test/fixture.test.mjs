@@ -5,6 +5,7 @@ import { isBeforeKickoff, parseUclFixtureSummary } from "../server/fixture.ts";
 const summary = {
   header: {
     id: "401915364",
+    season: { year: 2026 },
     competitions: [{
       date: "2027-01-19T17:45Z",
       status: { type: { name: "STATUS_SCHEDULED", state: "pre" } },
@@ -19,6 +20,7 @@ const summary = {
 test("parses the official UCL kickoff and team IDs", () => {
   assert.deepEqual(parseUclFixtureSummary(summary, 401915364), {
     kickoffAt: Date.parse("2027-01-19T17:45:00Z"),
+    season: 2026,
     home: "2980",
     away: "1068",
     status: "STATUS_SCHEDULED",

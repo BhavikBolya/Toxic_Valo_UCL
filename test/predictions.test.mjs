@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mapPredictionDocuments, predictionDocumentId, predictionKey } from "../src/predictions.ts";
+import {
+  availablePredictionSeasons,
+  mapPredictionDocuments,
+  predictionDocumentId,
+  predictionKey,
+} from "../src/predictions.ts";
 
 const record = {
   user: "Shiuu",
@@ -11,6 +16,7 @@ const record = {
   hs: 0,
   as: 0,
   scorers: [],
+  season: 2026,
 };
 
 test("maps a named Firestore prediction record to the app prediction key", () => {
@@ -35,4 +41,17 @@ test("rejects malformed or mis-owned prediction records rather than silently loa
     () => mapPredictionDocuments([{ id: "match-42_Shiuu", data: { ...record, hs: 1 } }]),
     /does not match its stored score/,
   );
+});
+
+test("season options include only the active season and seasons with saved predictions", () => {
+  const archived = { ...record, matchId: "match-25", season: 2025 };
+  const future = { ...record, matchId: "match-27", season: 2027 };
+  const predictions = {
+    [predictionKey(record.matchId, record.user)]: record,
+    [predictionKey(archived.matchId, archived.user)]: archived,
+    [predictionKey(future.matchId, future.user)]: future,
+  };
+
+  assert.deepEqual(availablePredictionSeasons(predictions, 2026), [2026, 2025]);
+  assert.deepEqual(availablePredictionSeasons({}, 2026), [2026]);
 });

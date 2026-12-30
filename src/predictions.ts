@@ -6,6 +6,7 @@ export type Prediction = {
   hs: number;
   as: number;
   scorers: GoalScorer[];
+  season: number;
   user: string;
   matchId: string;
   home: string;
@@ -35,7 +36,7 @@ export function validatePredictionRecord(
     throw new Error(`Prediction "${key}" has an invalid shape.`);
   }
 
-  const { winner, hs, as, user, matchId, home, away } = value;
+  const { winner, hs, as, season, user, matchId, home, away } = value;
   const scorers: GoalScorer[] = value.scorers.map((scorer) => {
     if (
       !isRecord(scorer) ||
@@ -60,6 +61,9 @@ export function validatePredictionRecord(
     !Number.isInteger(as) ||
     as < 0 ||
     as > 100 ||
+    typeof season !== "number" ||
+    !Number.isInteger(season) ||
+    season < 2000 ||
     typeof user !== "string" ||
     !USERS.includes(user) ||
     (expectedUser !== undefined && user !== expectedUser) ||
@@ -77,7 +81,15 @@ export function validatePredictionRecord(
     throw new Error(`Prediction "${key}" does not match its stored score.`);
   }
 
-  return { winner, hs, as, scorers, user, matchId, home, away };
+  return { winner, hs, as, scorers, season, user, matchId, home, away };
+}
+
+export function availablePredictionSeasons(predictions: Predictions, activeSeason: number): number[] {
+  const seasons = new Set<number>([activeSeason]);
+  for (const prediction of Object.values(predictions)) {
+    if (prediction.season <= activeSeason) seasons.add(prediction.season);
+  }
+  return [...seasons].sort((left, right) => right - left);
 }
 
 export function mapPredictionDocuments(
