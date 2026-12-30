@@ -156,3 +156,58 @@ test("completed extra-time events return all scorers and separate extra-time goa
     globalThis.fetch = originalFetch;
   }
 });
+
+test("active-season fixture discovery includes matches more than 14 days ahead", async () => {
+  const originalFetch = globalThis.fetch;
+  const season = activeSeason();
+  const futureDate = new Date(Date.now() + 20 * 24 * 60 * 60 * 1000);
+  const futureDateKey = futureDate.toISOString().slice(0, 10).replace(/-/g, "");
+  const futureEvent = {
+    id: "401900000",
+    season: { year: season },
+    date: futureDate.toISOString(),
+    competitions: [{
+      date: futureDate.toISOString(),
+      status: { type: { name: "STATUS_SCHEDULED", state: "pre" } },
+      competitors: [
+        { homeAway: "home", team: { id: "1", displayName: "Home", abbreviation: "H" } },
+        { homeAway: "away", team: { id: "2", displayName: "Away", abbreviation: "A" } },
+      ],
+    }],
+  };
+  const requestedDates = [];
+  globalThis.fetch = async (input) => {
+    const url = String(input);
+    if (url.includes("/teams?season=")) {
+      return {
+        ok: true,
+        json: async () => ({
+          sports: [{ leagues: [{ teams: [
+            { team: { id: "1", displayName: "Home", abbreviation: "H" } },
+            { team: { id: "2", displayName: "Away", abbreviation: "A" } },
+          ] }] }],
+        }),
+      };
+    }
+    if (url.includes("/schedule?season=")) {
+      return { ok: true, json: async () => ({ events: [] }) };
+    }
+    if (url.includes("/scoreboard?")) {
+      const requestedDate = new URL(url).searchParams.get("dates");
+      requestedDates.push(requestedDate);
+      return { ok: true, json: async () => ({ events: requestedDate === futureDateKey ? [futureEvent] : [] }) };
+    }
+    throw new Error(`Unexpected ESPN request: ${url}`);
+  };
+  try {
+    const res = responseCapture();
+    await handler({ method: "GET", query: { resource: "fixtures", season: String(season) } }, res);
+
+    assert.equal(res.code, 200);
+    assert.deepEqual(res.body.fixtures.map((match) => match.id), ["401900000"]);
+    assert.equal(requestedDates.length, 30);
+    assert.ok(requestedDates.includes(futureDateKey));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

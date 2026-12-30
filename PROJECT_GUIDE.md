@@ -108,7 +108,7 @@ In local development, the Vite middleware in `vite.config.ts` adapts `/api/espn`
    - `UclMatch`: provider fixture ID, home/away IDs, UTC date, stage, status, nullable scores.
    - `UclStanding`: rank and played/win/draw/loss/goal/points fields.
    - `SquadPlayer`: player ID, display name, position label/abbreviation, and jersey number. ESPN's raw roster response also carries other public profile/statistics fields, which the app does not forward.
-5. The fixtures resource obtains the UCL team list and calls each team's season schedule. It adds a rolling 14-day scoreboard discovery only for the active season; events are filtered by ESPN season year before merging. Event IDs are used to deduplicate fixtures.
+5. The fixtures resource obtains the UCL team list and calls each team's season schedule. It adds a rolling 30-day scoreboard discovery only for the active season, because ESPN team schedules can omit announced future matches; events are filtered by ESPN season year before merging. Event IDs are used to deduplicate fixtures.
 6. The standings resource passes the selected season to ESPN. API responses use `s-maxage` and `stale-while-revalidate`; the browser separately caches resources in localStorage. Browser TTLs are 30 minutes for fixtures, 6 hours for standings, 24 hours for teams/squads, and 30 days for scorer events.
 7. When a network request fails but a browser cache exists, `football.ts` returns the cached value even if it is older than its normal TTL. The `lastUpdated` timestamp reflects the cached snapshot.
 

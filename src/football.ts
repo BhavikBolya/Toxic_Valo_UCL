@@ -68,7 +68,7 @@ type StandingsPayload = { standings: UclStanding[] };
 type SquadPayload = { players: SquadPlayer[] };
 type EventsPayload = FixtureScorers;
 
-const CACHE_PREFIX = "ucl-espn-v2:";
+const CACHE_PREFIX = "ucl-espn-v3:";
 const FIXTURES_TTL = 30 * 60 * 1000;
 const STANDINGS_TTL = 6 * 60 * 60 * 1000;
 const TEAMS_TTL = 24 * 60 * 60 * 1000;
@@ -112,7 +112,7 @@ async function fetchResource<T>(params: string, ttl: number, force = false): Pro
 
 export async function fetchUclData(season: number, force = false): Promise<UclData> {
   const [fixturePayload, standingsPayload, teamPayload] = await Promise.all([
-    fetchResource<FixturePayload>(`resource=fixtures&season=${season}`, FIXTURES_TTL, force),
+    fetchResource<FixturePayload>(`resource=fixtures&season=${season}&discovery=30`, FIXTURES_TTL, force),
     fetchResource<StandingsPayload>(`resource=standings&season=${season}`, STANDINGS_TTL, force),
     fetchResource<{ teams: UclTeam[] }>(`resource=teams&season=${season}`, TEAMS_TTL, force),
   ]);

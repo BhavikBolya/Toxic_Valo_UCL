@@ -2,6 +2,7 @@ import { currentUclSeason } from "../server/fixture.js";
 
 const ESPN_SITE = "https://site.api.espn.com/apis/site/v2/sports/soccer/uefa.champions";
 const ESPN_V2 = "https://site.api.espn.com/apis/v2/sports/soccer/uefa.champions";
+const SCOREBOARD_DISCOVERY_DAYS = 30;
 
 type Request = {
   method?: string;
@@ -120,7 +121,7 @@ async function loadFixtures(season: number) {
 
   if (season === currentUclSeason()) {
     const discoveryDates = new Set<string>();
-    for (let offset = 0; offset < 14; offset += 1) {
+    for (let offset = 0; offset < SCOREBOARD_DISCOVERY_DAYS; offset += 1) {
       const date = new Date(Date.now() + offset * 24 * 60 * 60 * 1000);
       discoveryDates.add(date.toISOString().slice(0, 10).replace(/-/g, ""));
     }
