@@ -1,9 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { FieldValue } from "firebase-admin/firestore";
 import { USERS } from "../src/users.js";
-import { getAdminFirestore } from "./firebaseAdmin.js";
-
-export class InviteCodeUsedError extends Error {}
 
 function memberCodes(): Record<string, string> {
   const raw = process.env.UCL_MEMBER_CODES;
@@ -28,7 +24,7 @@ function memberCodes(): Record<string, string> {
       throw new Error(`UCL_MEMBER_CODES must include a non-empty code for ${name}.`);
     }
     const hash = createHash("sha256").update(code.trim()).digest("hex");
-    if (seenCodes.has(hash)) throw new Error("Each member must have a different invite code.");
+    if (seenCodes.has(hash)) throw new Error("Each member must have a different friend code.");
     seenCodes.add(hash);
     codes[name] = code.trim();
   }
@@ -45,21 +41,10 @@ function codeMatches(provided: string, configured: string): boolean {
   return timingSafeEqual(providedHash, configuredHash);
 }
 
-export async function redeemInviteCode(name: string, code: string): Promise<void> {
+export function verifyMemberCode(name: string, code: string): void {
   const codes = memberCodes();
   const configured = codes[name];
-  if (!configured || !codeMatches(code, configured)) {
-    throw new Error("Invalid name or invite code.");
+  if (!configured || !codeMatches(code.trim(), configured)) {
+    throw new Error("Invalid name or friend code.");
   }
-
-  const hash = codeHash(configured);
-  const redemption = getAdminFirestore().collection("ucl_invite_redemptions").doc(hash);
-  await getAdminFirestore().runTransaction(async (transaction) => {
-    const existing = await transaction.get(redemption);
-    if (existing.exists) throw new InviteCodeUsedError("This invite code has already been used.");
-    transaction.create(redemption, {
-      name,
-      redeemedAt: FieldValue.serverTimestamp(),
-    });
-  });
 }

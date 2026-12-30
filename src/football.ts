@@ -12,6 +12,16 @@ export type GoalScorer = {
   goals: number;
 };
 
+export type SquadPlayer = {
+  id: string;
+  name: string;
+  position: string;
+  positionCode: string;
+  jersey: string;
+};
+
+export type SquadPositionGroup = "Goalkeeper" | "Defender" | "Midfielder" | "Forward" | "Other";
+
 export type UclMatch = {
   id: string;
   fixtureId: number;
@@ -48,7 +58,7 @@ export type UclData = {
 
 type FixturePayload = { fixtures: UclMatch[]; teams: UclTeam[] };
 type StandingsPayload = { standings: UclStanding[] };
-type SquadPayload = { players: string[] };
+type SquadPayload = { players: SquadPlayer[] };
 type EventsPayload = { scorers: GoalScorer[] };
 
 const CACHE_PREFIX = "ucl-espn-v1:";
@@ -113,8 +123,41 @@ export async function fetchUclData(season: number, force = false): Promise<UclDa
   };
 }
 
-export async function fetchTeamSquad(teamId: number): Promise<string[]> {
-  const payload = await fetchResource<SquadPayload>(`resource=squad&team=${teamId}`, SQUAD_TTL);
+const SQUAD_POSITION_ORDER: SquadPositionGroup[] = [
+  "Goalkeeper",
+  "Defender",
+  "Midfielder",
+  "Forward",
+  "Other",
+];
+
+function squadPositionGroup(player: SquadPlayer): SquadPositionGroup {
+  const position = player.position.toLowerCase();
+  const abbreviation = player.positionCode.toUpperCase();
+  if (position.includes("goalkeeper") || abbreviation === "G") return "Goalkeeper";
+  if (position.includes("defender") || position.includes("back") || abbreviation === "D") return "Defender";
+  if (position.includes("midfield") || abbreviation === "M") return "Midfielder";
+  if (position.includes("forward") || position.includes("striker") || abbreviation === "F") return "Forward";
+  return "Other";
+}
+
+export function groupSquadPlayers(
+  players: SquadPlayer[],
+): Array<{ position: SquadPositionGroup; players: SquadPlayer[] }> {
+  const groups = new Map<SquadPositionGroup, SquadPlayer[]>(
+    SQUAD_POSITION_ORDER.map((position) => [position, []]),
+  );
+  for (const player of players) {
+    groups.get(squadPositionGroup(player))?.push(player);
+  }
+  return SQUAD_POSITION_ORDER.flatMap((position) => {
+    const members = groups.get(position) || [];
+    return members.length ? [{ position, players: members }] : [];
+  });
+}
+
+export async function fetchTeamSquad(teamId: number): Promise<SquadPlayer[]> {
+  const payload = await fetchResource<SquadPayload>(`resource=squad-v2&team=${teamId}`, SQUAD_TTL);
   return payload.value.players;
 }
 

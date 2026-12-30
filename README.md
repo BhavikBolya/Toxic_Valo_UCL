@@ -2,6 +2,8 @@
 
 A React app for a small group to predict UEFA Champions League matches and compare scores.
 
+For architecture, file responsibilities, review findings, and future-work guidance, see [PROJECT_GUIDE.md](./PROJECT_GUIDE.md).
+
 ## Live UCL data
 
 This app uses ESPN's public UCL site endpoints. No API key or paid subscription is required.
@@ -27,9 +29,17 @@ ESPN's endpoints are unofficial public endpoints. They are useful for a small fr
 
 Vercel caches successful responses through `s-maxage` and `stale-while-revalidate`. The browser keeps a separate backup cache. A provider outage can therefore preserve the last successful snapshot; a provider response with no prior snapshot shows an error without inventing match data.
 
+### Squad positions and ESPN roster fields
+
+The ESPN roster endpoint returns player identity and roster details, including player ID, display/full name, a position object (display name and abbreviation), jersey number, and additional public fields such as age, nationality, measurements, status/injury data, and statistics. The app only forwards the fields needed for this feature: player ID, name, position, position abbreviation, and jersey number. Squad pickers group players in goalkeeper, defender, midfielder, forward, then other order. ESPN can omit a position for some roster entries; those appear under **Other players**.
+
 ## Shared predictions and friend-code sign-in
 
-The app uses Firebase Admin on the server to store shared predictions in Firestore. Friends choose their app name and redeem a unique one-time code. The browser receives a signed, HTTP-only session cookie; it never receives Firebase service-account credentials. A code is permanently consumed after a successful sign-in.
+The app uses Firebase Admin on the server to store shared predictions in Firestore. Each friend chooses their app name and enters their own reusable friend code. They can use the same code on their PC, phone, and other devices; each browser gets its own signed, HTTP-only session cookie. The browser never receives Firebase service-account credentials.
+
+After a member locks a prediction, it is visible to every signed-in member. Opening a match loads its latest picks and refreshes them about once a minute while it remains open; opening the leaderboard reloads the full prediction list. This reveal rule means a member who has not submitted yet can see other members' locked picks.
+
+Predictions must be submitted before the official kickoff. The save API checks ESPN's current UCL fixture time against the server's receipt time, so changing a device clock or being in a different country does not extend the deadline. Kickoff dates and times are displayed in each device's local timezone; the deadline is the same instant worldwide. If ESPN cannot verify a fixture's current kickoff, the app does not save that prediction and asks the user to retry.
 
 ### Firebase and Vercel setup
 
@@ -41,10 +51,10 @@ The app uses Firebase Admin on the server to store shared predictions in Firesto
    - `UCL_SESSION_SECRET`: a random secret of at least 32 bytes. Generate one locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
    - `UCL_MEMBER_CODES`: a JSON object with one unique code for each exact app name: `Katkar`, `Kenkre`, `Samar`, `Sharvil`, `Dev`, `Bhavik`, `Hrishil`, and `Shiuu`. Example shape (replace every placeholder with a different private code):
      `{"Katkar":"replace-me-1","Kenkre":"replace-me-2","Samar":"replace-me-3","Sharvil":"replace-me-4","Dev":"replace-me-5","Bhavik":"replace-me-6","Hrishil":"replace-me-7","Shiuu":"replace-me-8"}`
-4. Redeploy after setting or changing environment variables. Share each friend only their matching name and code, privately. The server stores hashes of redeemed codes, not the codes themselves.
-5. A successfully redeemed code cannot be reused. If someone loses access after their 30-day session expires, set a new unique code for that name in `UCL_MEMBER_CODES` and redeploy; never reuse an old code.
+4. Redeploy after setting or changing environment variables. Share each friend only their matching name and code, privately. Codes are reusable, so the same friend can sign in on multiple devices and again after a session expires.
+5. Sessions use a rolling 400-day lifetime: authenticated prediction requests renew the cookie, and an open app renews it daily and when you return to its tab. After 400 days without app activity, sign in again with the same reusable code. Browsers can clear cookies sooner, so no browser login can be guaranteed literally forever. If a code is shared or exposed, replace that member's code in `UCL_MEMBER_CODES` and redeploy. Existing sessions continue until they expire; changing `UCL_SESSION_SECRET` invalidates every member's session.
 
-Do not put these secrets in `VITE_*` variables, `.env` files committed to Git, chat messages, or source code. The app rate-limits sign-in attempts and rejects cross-origin login requests. Firebase's free quotas and Vercel's free-tier limits still apply.
+Do not put these secrets in `VITE_*` variables, `.env` files committed to Git, chat messages, or source code. Because friend codes are reusable, choose long private codes rather than short, easy-to-guess words or numbers. The app rate-limits sign-in attempts and rejects cross-origin login requests. Firebase's free quotas and Vercel's free-tier limits still apply.
 The old `VITE_FIREBASE_*` browser variables are no longer used and can be removed from Vercel.
 
 ### Local development
@@ -58,7 +68,7 @@ npm run dev -- --host 127.0.0.1
 
 ## Tests
 
-Run the scoring and prediction validation tests with:
+Run the scoring, prediction validation, reusable-code, and session tests with:
 
 ```powershell
 npm test

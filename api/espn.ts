@@ -177,6 +177,7 @@ export default async function handler(req: Request, res: Response) {
     standings: 21600,
     teams: 86400,
     squad: 86400,
+    "squad-v2": 86400,
     events: 2592000,
   };
   if (!resource || !(resource in cacheByResource)) {
@@ -202,11 +203,19 @@ export default async function handler(req: Request, res: Response) {
       const payload = await fetchJson(`${ESPN_V2}/standings`);
       return res.status(200).json({ standings: standingRows(payload) });
     }
-    if (resource === "squad") {
+    if (resource === "squad" || resource === "squad-v2") {
       const team = Number(req.query?.team);
       if (!Number.isSafeInteger(team) || team <= 0) return res.status(400).json({ error: "A valid team ID is required." });
       const payload = await fetchJson(`${ESPN_SITE}/teams/${team}/roster`);
-      const players = (payload.athletes || []).map((athlete: any) => athlete.displayName || athlete.fullName).filter(Boolean);
+      const players = (payload.athletes || [])
+        .map((athlete: any) => ({
+          id: String(athlete.id || ""),
+          name: athlete.displayName || athlete.fullName || "",
+          position: athlete.position?.displayName || athlete.position?.name || "Other",
+          positionCode: athlete.position?.abbreviation || "",
+          jersey: athlete.jersey == null ? "" : String(athlete.jersey),
+        }))
+        .filter((player: any) => player.id && player.name);
       return res.status(200).json({ players });
     }
     const fixture = Number(req.query?.fixture);

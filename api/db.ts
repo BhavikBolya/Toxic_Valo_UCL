@@ -4,10 +4,12 @@ import {
   validatePredictionRecord,
   type Prediction,
 } from "../src/predictions.js";
+import { USERS } from "../src/users.js";
 import { getAdminFirestore } from "../server/firebaseAdmin.js";
+import { fetchUclFixtureTiming, isBeforeKickoff } from "../server/fixture.js";
 import type { ApiRequest, ApiResponse } from "../server/http.js";
 import { isSameOrigin } from "../server/http.js";
-import { sessionName } from "../server/session.js";
+import { createSession, requestIsSecure, sessionName, setSessionCookie } from "../server/session.js";
 
 type DbBody = {
   action?: unknown;
@@ -31,6 +33,7 @@ function samePrediction(left: Prediction, right: Prediction): boolean {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  const requestReceivedAt = Date.now();
   res.setHeader("Cache-Control", "no-store");
 
   if (req.method !== "GET" && req.method !== "POST") {
@@ -48,19 +51,35 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const message = error instanceof Error ? error.message : "Session configuration failed.";
     return res.status(503).json({ error: message });
   }
-  if (!name) return res.status(401).json({ error: "Sign in with your invite code first." });
+  if (!name) return res.status(401).json({ error: "Sign in with your friend code first." });
+  try {
+    setSessionCookie(res, createSession(name), requestIsSecure(req));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Session configuration failed.";
+    return res.status(503).json({ error: message });
+  }
 
   const body = isRecord(req.body) ? req.body as DbBody : {};
   const key = req.method === "GET" ? req.query?.key : body.key;
   if (key !== "ucl_preds") {
     return res.status(400).json({ error: "Invalid key. Use ucl_preds." });
   }
+  const matchId = req.method === "GET" ? req.query?.matchId : undefined;
+  if (
+    req.method === "GET" &&
+    matchId !== undefined &&
+    (typeof matchId !== "string" || matchId.length === 0 || matchId.length > 128)
+  ) {
+    return res.status(400).json({ error: "Invalid match ID." });
+  }
 
   try {
     const predictionsCollection = getAdminFirestore().collection("ucl_predictions");
 
     if (req.method === "GET") {
-      const snapshot = await predictionsCollection.get();
+      const snapshot = typeof matchId === "string"
+        ? await predictionsCollection.where("matchId", "==", matchId).limit(USERS.length).get()
+        : await predictionsCollection.get();
       const predictions = mapPredictionDocuments(snapshot.docs.map((document) => ({
         id: document.id,
         data: document.data(),
@@ -113,6 +132,31 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     }
 
     const prediction = newPredictions[0];
+    const fixtureId = Number(prediction.matchId);
+    if (!Number.isSafeInteger(fixtureId) || fixtureId <= 0 || String(fixtureId) !== prediction.matchId) {
+      return res.status(400).json({ error: "Prediction does not reference a valid UCL fixture." });
+    }
+
+    let fixture;
+    try {
+      fixture = await fetchUclFixtureTiming(fixtureId);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : "Unknown ESPN verification error.";
+      return res.status(503).json({ error: `Could not verify the UCL kickoff time; no prediction was saved. ${detail}` });
+    }
+    if (fixture.home !== prediction.home || fixture.away !== prediction.away) {
+      return res.status(400).json({ error: "Prediction teams do not match the official UCL fixture." });
+    }
+    if (
+      fixture.state !== "pre" ||
+      ["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_SUSPENDED"].includes(fixture.status)
+    ) {
+      return res.status(409).json({ error: "Predictions are closed because this match has started or is no longer scheduled." });
+    }
+    if (!isBeforeKickoff(fixture.kickoffAt, requestReceivedAt)) {
+      return res.status(409).json({ error: "Prediction deadline passed. Submissions close at kickoff." });
+    }
+
     try {
       await predictionsCollection.doc(predictionDocumentId(prediction.matchId, name)).create(prediction);
     } catch (error) {

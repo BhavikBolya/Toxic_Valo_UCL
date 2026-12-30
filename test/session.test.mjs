@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import test, { after } from "node:test";
-import { createSession, sessionName } from "../server/session.ts";
+import { createSession, sessionName, setSessionCookie } from "../server/session.ts";
 
 const secret = "test-session-secret-with-at-least-32-bytes";
 const previousSecret = process.env.UCL_SESSION_SECRET;
@@ -18,6 +18,20 @@ function requestWithCookie(token) {
 
 test("accepts a valid signed session for a known member", () => {
   assert.equal(sessionName(requestWithCookie(createSession("Shiuu"))), "Shiuu");
+});
+
+test("sets a persistent 400-day HTTP-only cookie with the expected security flags", () => {
+  const headers = {};
+  const token = createSession("Shiuu");
+  const payload = JSON.parse(Buffer.from(token.split(".")[0], "base64url").toString("utf8"));
+  setSessionCookie({ setHeader: (name, value) => { headers[name] = value; } }, token, true);
+
+  assert.ok(payload.expiresAt >= Math.floor(Date.now() / 1000) + 34560000 - 1);
+  assert.ok(payload.expiresAt <= Math.floor(Date.now() / 1000) + 34560000 + 1);
+  assert.match(headers["Set-Cookie"], /Max-Age=34560000/);
+  assert.match(headers["Set-Cookie"], /HttpOnly/);
+  assert.match(headers["Set-Cookie"], /SameSite=Strict/);
+  assert.match(headers["Set-Cookie"], /Secure/);
 });
 
 test("rejects a session whose signed name was changed", () => {

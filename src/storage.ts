@@ -36,8 +36,10 @@ async function responseJson(response: Response): Promise<{ value?: unknown }> {
 }
 
 const storage = {
-  async get(key: string): Promise<StorageResult> {
-    const response = await request(`/api/db?key=${encodeURIComponent(key)}`);
+  async get(key: string, matchId?: string): Promise<StorageResult> {
+    const query = new URLSearchParams({ key });
+    if (matchId) query.set("matchId", matchId);
+    const response = await request(`/api/db?${query}`);
     const data = await responseJson(response);
     if (typeof data.value !== "string" && data.value !== null) {
       throw new Error("Prediction API returned an invalid value.");

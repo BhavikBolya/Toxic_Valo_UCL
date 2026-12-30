@@ -1,8 +1,5 @@
 import { USERS } from "../src/users.js";
-import {
-  InviteCodeUsedError,
-  redeemInviteCode,
-} from "../server/invites.js";
+import { verifyMemberCode } from "../server/invites.js";
 import type { ApiRequest, ApiResponse } from "../server/http.js";
 import { header, isSameOrigin } from "../server/http.js";
 import { LoginRateLimitError, recordLoginAttempt } from "../server/rateLimit.js";
@@ -37,6 +34,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     try {
       const name = sessionName(req);
       if (!name) return res.status(401).json({ error: "No active session." });
+      setSessionCookie(res, createSession(name), requestIsSecure(req));
       return res.status(200).json({ name });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Session configuration failed.";
@@ -65,26 +63,23 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     req.body.code.trim().length === 0 ||
     req.body.code.length > 128
   ) {
-    return res.status(401).json({ error: "Invalid name or invite code." });
+    return res.status(401).json({ error: "Invalid name or friend code." });
   }
 
   try {
     const token = createSession(req.body.name);
     await recordLoginAttempt(clientIp(req));
-    await redeemInviteCode(req.body.name, req.body.code.trim());
+    verifyMemberCode(req.body.name, req.body.code.trim());
     setSessionCookie(res, token, requestIsSecure(req));
     return res.status(200).json({ name: req.body.name });
   } catch (error) {
     if (error instanceof LoginRateLimitError) {
       return res.status(429).json({ error: error.message });
     }
-    if (error instanceof InviteCodeUsedError) {
-      return res.status(409).json({ error: "That one-time code was already used. Ask the app admin for a replacement." });
-    }
-    if (error instanceof Error && error.message === "Invalid name or invite code.") {
+    if (error instanceof Error && error.message === "Invalid name or friend code.") {
       return res.status(401).json({ error: error.message });
     }
-    const message = error instanceof Error ? error.message : "Invite-code sign-in failed.";
+    const message = error instanceof Error ? error.message : "Friend-code sign-in failed.";
     return res.status(503).json({ error: message });
   }
 }

@@ -4,7 +4,7 @@ import type { ApiRequest, ApiResponse } from "./http.js";
 import { header } from "./http.js";
 
 const COOKIE_NAME = "ucl_session";
-const SESSION_SECONDS = 30 * 24 * 60 * 60;
+const SESSION_SECONDS = 400 * 24 * 60 * 60;
 
 function sessionSecret(): string {
   const secret = process.env.UCL_SESSION_SECRET;

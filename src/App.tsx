@@ -5,7 +5,9 @@ import {
   fetchFixtureScorers,
   fetchTeamSquad,
   fetchUclData,
+  groupSquadPlayers,
   type GoalScorer,
+  type SquadPlayer,
   type UclData,
   type UclMatch,
   type UclTeam,
@@ -87,13 +89,14 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [footballError, setFootballError] = useState("");
   const [storageWarning, setStorageWarning] = useState("");
+  const [sessionWarning, setSessionWarning] = useState("");
   const [selectedMatch, setSelectedMatch] = useState<string | null>(null);
   const [winner, setWinner] = useState("");
   const [homeScore, setHomeScore] = useState("");
   const [awayScore, setAwayScore] = useState("");
   const [scorers, setScorers] = useState<GoalScorer[]>([]);
   const [squadTeam, setSquadTeam] = useState<number | null>(null);
-  const [squads, setSquads] = useState<Record<number, string[]>>({});
+  const [squads, setSquads] = useState<Record<number, SquadPlayer[]>>({});
   const [squadLoading, setSquadLoading] = useState(false);
   const [scoreEvents, setScoreEvents] = useState<Record<string, GoalScorer[]>>({});
   const [eventsError, setEventsError] = useState<Record<string, string>>({});
@@ -112,6 +115,12 @@ export default function App() {
       setLoading(false);
       setRefreshing(false);
     }
+  }, []);
+  const refreshSharedPredictions = useCallback(async (matchId?: string) => {
+    const result = await storage.get("ucl_preds", matchId);
+    const latest: Predictions = result.value ? JSON.parse(result.value) : {};
+    setPredictions((current) => matchId ? { ...current, ...latest } : latest);
+    setStorageWarning("");
   }, []);
 
   useEffect(() => {
@@ -149,7 +158,67 @@ export default function App() {
     return () => { active = false; };
   }, []);
 
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    const renewSession = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const response = await fetch("/api/auth", { credentials: "same-origin" });
+        if (response.status === 401) {
+          if (!active) return;
+          setUser(null);
+          setPredictions({});
+          setSessionWarning("");
+          setLoginError("Your session expired. Sign in with your friend code again.");
+          return;
+        }
+        const body = await readApiResponse(response);
+        if (!response.ok) {
+          throw new Error(typeof body.error === "string" ? body.error : `Session refresh failed (${response.status}).`);
+        }
+        if (body.name !== user) throw new Error("The server returned a different session name.");
+        if (active) setSessionWarning("");
+      } catch (error) {
+        if (active) setSessionWarning(error instanceof Error ? error.message : "Could not renew this device's session.");
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") void renewSession();
+    };
+    const interval = window.setInterval(() => void renewSession(), 24 * 60 * 60 * 1000);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [user]);
+
   const selected = data.fixtures.find((match) => match.id === selectedMatch);
+  useEffect(() => {
+    if (!user || view !== "matches" || !selectedMatch) return;
+    let active = true;
+    let inFlight = false;
+    const refreshMatchPredictions = async () => {
+      if (inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
+      try {
+        await refreshSharedPredictions(selectedMatch);
+      } catch (error) {
+        if (active) setStorageWarning(error instanceof Error ? error.message : "Could not refresh shared predictions.");
+      } finally {
+        inFlight = false;
+      }
+    };
+    void refreshMatchPredictions();
+    const interval = window.setInterval(() => void refreshMatchPredictions(), 60_000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [user, view, selectedMatch, refreshSharedPredictions]);
+
   const loadSquad = async (teamId: number) => {
     setSquadTeam(teamId);
     if (squads[teamId]) return;
@@ -182,7 +251,7 @@ export default function App() {
 
   const handleCodeSignIn = async () => {
     if (!loginName || !loginCode) {
-      setLoginError("Choose your name and enter your one-time code.");
+      setLoginError("Choose your name and enter your friend code.");
       return;
     }
     setLoginSubmitting(true);
@@ -201,6 +270,7 @@ export default function App() {
       }
       setUser(body.name);
       setLoginCode("");
+      setSessionWarning("");
       try {
         const result = await storage.get("ucl_preds");
         setPredictions(result.value ? JSON.parse(result.value) : {});
@@ -227,6 +297,7 @@ export default function App() {
       setUser(null);
       setPredictions({});
       setStorageWarning("");
+      setSessionWarning("");
     } catch (error) {
       setLoginError(error instanceof Error ? error.message : "Sign-out failed.");
     }
@@ -274,7 +345,7 @@ export default function App() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Unknown Firestore error.";
       flash(message.includes("Sign in")
-        ? "Your session expired. Sign in with your invite code again."
+        ? "Your session expired. Sign in with your friend code again."
         : `Prediction could not be saved: ${message}`);
     }
   };
@@ -354,7 +425,7 @@ export default function App() {
       <div style={{ textAlign: "center", marginBottom: 22 }}><div style={{ color: "#7986cb", letterSpacing: 3, fontSize: 10 }}>UEFA CHAMPIONS LEAGUE · {data.season}/{String(data.season + 1).slice(-2)}</div><h1 style={{ margin: "8px 0", fontSize: 32 }}>PREDICTOR</h1></div>
       {footballError && <p role="alert" style={{ ...panel, maxWidth: 420, color: "#ffb74d", fontSize: 12 }}>{footballError}</p>}
       {loginError && <p role="alert" style={{ ...panel, maxWidth: 420, color: "#ffb74d", fontSize: 12 }}>{loginError}</p>}
-      <p style={{ color: "#9fa8da", fontSize: 12 }}>Enter your name and one-time friend code.</p>
+      <p style={{ color: "#9fa8da", fontSize: 12 }}>Enter your name and friend code.</p>
       <div style={{ width: "100%", maxWidth: 340, display: "grid", gap: 8 }}>
         <label style={{ display: "grid", gap: 5, color: "#9fa8da", fontSize: 11 }}>Name
           <select value={loginName} onChange={(event) => setLoginName(event.target.value)} style={{ ...button, width: "100%", fontSize: 14 }}>
@@ -362,8 +433,8 @@ export default function App() {
             {USERS.map((name) => <option key={name} value={name}>{name}</option>)}
           </select>
         </label>
-        <label style={{ display: "grid", gap: 5, color: "#9fa8da", fontSize: 11 }}>One-time code
-          <input type="password" autoComplete="one-time-code" value={loginCode} onChange={(event) => setLoginCode(event.target.value)} style={{ ...button, width: "100%", textAlign: "left" }} />
+        <label style={{ display: "grid", gap: 5, color: "#9fa8da", fontSize: 11 }}>Friend code
+          <input type="password" autoComplete="current-password" value={loginCode} onChange={(event) => setLoginCode(event.target.value)} style={{ ...button, width: "100%", textAlign: "left" }} />
         </label>
         <button disabled={loginSubmitting} onClick={() => void handleCodeSignIn()} style={{ ...button, width: "100%", padding: 12, background: "#283593", fontWeight: 700 }}>
           {loginSubmitting ? "Checking code..." : "Continue"}
@@ -381,23 +452,35 @@ export default function App() {
       </div>
     </header>
     <section style={{ maxWidth: 720, margin: "auto", padding: "12px 14px" }}>
-      {(footballError || storageWarning) && <div role="alert" style={{ ...panel, marginBottom: 10, color: "#ffb74d", fontSize: 11 }}>{footballError && <div><strong>Live UCL data unavailable:</strong> {footballError}</div>}{storageWarning && <div><strong>Prediction storage:</strong> {storageWarning}</div>}</div>}
+      {(footballError || storageWarning || sessionWarning) && <div role="alert" style={{ ...panel, marginBottom: 10, color: "#ffb74d", fontSize: 11 }}>{footballError && <div><strong>Live UCL data unavailable:</strong> {footballError}</div>}{storageWarning && <div><strong>Prediction storage:</strong> {storageWarning}</div>}{sessionWarning && <div><strong>Session:</strong> {sessionWarning}</div>}</div>}
       <nav style={{ display: "flex", gap: 4, marginBottom: 12 }}>
-        {(["matches", "standings", "leaderboard"] as View[]).map((item) => <button key={item} onClick={() => setView(item)} style={{ ...button, flex: 1, color: view === item ? "#fff" : "#7986cb", borderColor: view === item ? "#3f51b5" : "rgba(255,255,255,.08)" }}>{item === "matches" ? "Matches" : item === "standings" ? "UCL table" : "Leaderboard"}</button>)}
+        {(["matches", "standings", "leaderboard"] as View[]).map((item) => <button key={item} onClick={() => {
+          setView(item);
+          if (item === "leaderboard") {
+            void refreshSharedPredictions().catch((error: unknown) => {
+              setStorageWarning(error instanceof Error ? error.message : "Could not refresh shared predictions.");
+            });
+          }
+        }} style={{ ...button, flex: 1, color: view === item ? "#fff" : "#7986cb", borderColor: view === item ? "#3f51b5" : "rgba(255,255,255,.08)" }}>{item === "matches" ? "Matches" : item === "standings" ? "UCL table" : "Leaderboard"}</button>)}
       </nav>
       {view === "matches" && <>
         <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 10 }}>
           {(["upcoming", "completed"] as MatchTab[]).map((item) => <button key={item} onClick={() => setMatchTab(item)} style={{ ...button, flex: 1, borderColor: matchTab === item ? "#3f51b5" : undefined }}>{item === "upcoming" ? `Upcoming / live (${data.fixtures.filter((match) => match.status !== "finished").length})` : `Finished (${data.fixtures.filter((match) => match.status === "finished").length})`}</button>)}
           <button onClick={() => void refreshFootball(true)} disabled={refreshing} style={button}>{refreshing ? "Refreshing…" : "↻"}</button>
         </div>
-        <p style={{ color: "#7986cb", fontSize: 10, textAlign: "right" }}>UCL {data.season}/{String(data.season + 1).slice(-2)} · times in your local timezone{data.lastUpdated ? ` · updated ${new Date(data.lastUpdated).toLocaleTimeString()}` : ""}</p>
+        <p style={{ color: "#7986cb", fontSize: 10, textAlign: "right" }}>UCL {data.season}/{String(data.season + 1).slice(-2)} · kickoff times in your local timezone · predictions close at kickoff{data.lastUpdated ? ` · updated ${new Date(data.lastUpdated).toLocaleTimeString()}` : ""}</p>
         {visibleMatches.length === 0 && <div style={{ ...panel, textAlign: "center", color: "#9fa8da", fontSize: 12 }}>{footballError ? "No cached fixtures are available. Retry after the live UCL provider responds." : `No ${matchTab} UCL fixtures found for this season.`}</div>}
         {[...groupedMatches.entries()].map(([date, matches]) => <section key={date} style={{ marginBottom: 16 }}>
           <h3 style={{ color: "#9fa8da", fontSize: 11, letterSpacing: 1 }}>{date}</h3>
           {matches.map((match) => {
             const home = teams.get(match.home);
             const away = teams.get(match.away);
+            const squadGroups = groupSquadPlayers(squads[squadTeam || Number(match.home)] || []);
             const prediction = predictions[predictionKey(match.id, user)];
+            const lockedPredictions = USERS.flatMap((name) => {
+              const value = predictions[predictionKey(match.id, name)];
+              return value ? [{ name, value }] : [];
+            });
             const isOpen = selectedMatch === match.id;
             const points = prediction ? calculatePoints(prediction, match, scoreEvents[match.id] || []) : null;
             return <article key={match.id} style={{ ...panel, marginBottom: 6, padding: 12 }}>
@@ -414,11 +497,29 @@ export default function App() {
                 </div>
               </button>
               {isOpen && <>
-                {prediction && <div style={{ marginTop: 12, borderTop: "1px solid rgba(255,255,255,.07)", paddingTop: 10 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11 }}><strong>{prediction.user}'s prediction</strong><span>{teams.get(prediction.winner)?.code || "Draw"} · {prediction.hs}–{prediction.as}</span></div>
-                  {match.status === "finished" && <div style={{ marginTop: 8, color: "#9fa8da", fontSize: 10 }}>Goalscorers: {eventsError[match.id] || (scoreEvents[match.id] ? scoreEvents[match.id].map((goal) => `${goal.name}${goal.goals > 1 ? ` ×${goal.goals}` : ""}`).join(", ") || "No goals" : "Loading…")}</div>}
-                  <div style={{ marginTop: 8, fontSize: 10 }}>{USERS.filter((name) => name !== user).map((name) => predictions[predictionKey(match.id, name)] && <div key={name} style={{ display: "flex", justifyContent: "space-between", padding: "4px 0", color: "#9fa8da" }}><span>{name}</span><span>{predictions[predictionKey(match.id, name)].hs}–{predictions[predictionKey(match.id, name)].as}</span></div>)}</div>
-                </div>}
+                <div style={{ marginTop: 12, borderTop: "1px solid rgba(255,255,255,.07)", paddingTop: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, fontSize: 11 }}>
+                    <strong>Locked predictions</strong>
+                    <span style={{ color: "#9fa8da" }}>{lockedPredictions.length}/{USERS.length}</span>
+                  </div>
+                  {lockedPredictions.length === 0
+                    ? <div style={{ color: "#9fa8da", fontSize: 10 }}>No one has locked a prediction yet.</div>
+                    : lockedPredictions.map(({ name, value }) => {
+                      const predictedWinner = value.winner === "draw" ? "Draw" : teams.get(value.winner)?.name || "Unknown team";
+                      const scorerPicks = value.scorers.length
+                        ? value.scorers.map((scorer) => `${scorer.name} (${teams.get(scorer.team)?.code || "?"})${scorer.goals > 1 ? ` ×${scorer.goals}` : ""}`).join(", ")
+                        : "No scorer picks";
+                      return <div key={name} style={{ padding: "7px 0", borderTop: "1px solid rgba(255,255,255,.05)", fontSize: 10 }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                          <strong>{name}{name === user ? " (you)" : ""}</strong>
+                          <span>{predictedWinner} · {value.hs}–{value.as}</span>
+                        </div>
+                        <div style={{ marginTop: 3, color: "#9fa8da" }}>Scorer picks: {scorerPicks}</div>
+                      </div>;
+                    })}
+                  <div style={{ marginTop: 6, color: "#7986cb", fontSize: 9 }}>Locked picks refresh while this match is open.</div>
+                </div>
+                {match.status === "finished" && <div style={{ marginTop: 8, color: "#9fa8da", fontSize: 10 }}>Actual goalscorers: {eventsError[match.id] || (scoreEvents[match.id] ? scoreEvents[match.id].map((goal) => `${goal.name}${goal.goals > 1 ? ` ×${goal.goals}` : ""}`).join(", ") || "No goals" : "Loading…")}</div>}
                 {!prediction && match.status === "upcoming" && <div style={{ marginTop: 12, borderTop: "1px solid rgba(255,255,255,.07)", paddingTop: 10 }}>
                   <div style={{ display: "flex", gap: 5, marginBottom: 8 }}>
                     {[{ id: match.home, label: home?.name || "Home" }, { id: "draw", label: "Draw" }, { id: match.away, label: away?.name || "Away" }].map((option) => <button key={option.id} onClick={() => setWinner(option.id)} style={{ ...button, flex: 1, borderColor: winner === option.id ? "#7986cb" : undefined }}>{option.label}</button>)}
@@ -430,15 +531,23 @@ export default function App() {
                   </div>
                   <div style={{ display: "flex", gap: 5, margin: "8px 0" }}>{[match.home, match.away].map((id) => <button key={id} onClick={() => void loadSquad(Number(id))} style={{ ...button, flex: 1, borderColor: squadTeam === Number(id) ? "#7986cb" : undefined }}>{teams.get(id)?.name || "Club"} squad</button>)}</div>
                   {squadLoading && <div style={{ color: "#9fa8da", fontSize: 10 }}>Loading club squad…</div>}
-                  <div style={{ maxHeight: 150, overflowY: "auto", display: "flex", flexWrap: "wrap", gap: 4 }}>
-                    {(squads[squadTeam || Number(match.home)] || []).map((name) => {
-                      const selectedScorer = scorers.find((item) => item.name === name && item.team === String(squadTeam || Number(match.home)));
-                      return <button key={name} onClick={() => addScorer(name, String(squadTeam || Number(match.home)))} style={{ ...button, padding: "5px 7px", fontSize: 10 }}>{name} {selectedScorer ? `×${selectedScorer.goals} +` : "+"}</button>;
-                    })}
+                  <div style={{ maxHeight: 190, overflowY: "auto", display: "grid", gap: 7 }}>
+                    {squadGroups.map(({ position, players }) => <div key={position}>
+                      <div style={{ marginBottom: 4, color: "#7986cb", fontSize: 9, fontWeight: 700, textTransform: "uppercase" }}>{position === "Other" ? "Other players" : `${position}s`}</div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                        {players.map((player) => {
+                          const teamId = String(squadTeam || Number(match.home));
+                          const selectedScorer = scorers.find((item) => item.name === player.name && item.team === teamId);
+                          return <button key={player.id} title={`${player.position}${player.jersey ? ` · #${player.jersey}` : ""}`} onClick={() => addScorer(player.name, teamId)} style={{ ...button, padding: "5px 7px", fontSize: 10 }}>
+                            {player.jersey ? `#${player.jersey} ` : ""}{player.name} {selectedScorer ? `×${selectedScorer.goals} +` : "+"}
+                          </button>;
+                        })}
+                      </div>
+                    </div>)}
                   </div>
                   {!!scorers.length && <div style={{ display: "flex", flexWrap: "wrap", gap: 5, margin: "8px 0" }}>{scorers.map((scorer) => <span key={`${scorer.team}-${scorer.name}`} style={{ ...panel, padding: "4px 7px", fontSize: 10 }}>{scorer.name} ×{scorer.goals} <button onClick={() => setScorers((items) => items.flatMap((item) => item === scorer ? (item.goals > 1 ? [{ ...item, goals: item.goals - 1 }] : []) : [item]))} style={{ ...button, padding: "1px 5px" }}>−</button></span>)}</div>}
                   <button disabled={!winner || homeScore === "" || awayScore === "" || (Number(homeScore) + Number(awayScore) !== scorers.reduce((sum, scorer) => sum + scorer.goals, 0))} onClick={() => void savePrediction()} style={{ ...button, width: "100%", background: "#283593", fontWeight: 700 }}>🔒 Submit prediction</button>
-                  <p style={{ color: "#7986cb", fontSize: 9, textAlign: "center" }}>Predictions lock when submitted.</p>
+                  <p style={{ color: "#7986cb", fontSize: 9, textAlign: "center" }}>Predictions lock when submitted. Deadline: kickoff at {localTime(match.date)} your local time.</p>
                 </div>}
               </>}
             </article>;
