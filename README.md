@@ -27,43 +27,39 @@ ESPN's endpoints are unofficial public endpoints. They are useful for a small fr
 
 Vercel caches successful responses through `s-maxage` and `stale-while-revalidate`. The browser keeps a separate backup cache. A provider outage can therefore preserve the last successful snapshot; a provider response with no prior snapshot shows an error without inventing match data.
 
-## Shared predictions
+## Shared predictions and friend-code sign-in
 
-Shared predictions use Firebase Authentication and Firestore's web SDK. Google sign-in is required; the app no longer uses the unauthenticated `/api/db` proxy.
+The app uses Firebase Admin on the server to store shared predictions in Firestore. Friends choose their app name and redeem a unique one-time code. The browser receives a signed, HTTP-only session cookie; it never receives Firebase service-account credentials. A code is permanently consumed after a successful sign-in.
 
-### Firebase setup
+### Firebase and Vercel setup
 
-1. In Firebase Console, enable **Authentication → Google** and register a Firebase Web App.
-2. Add the Web App's values to Vercel (Production and Preview as needed). For local development, put the same values in an ignored `.env.local` file:
-   - `VITE_FIREBASE_API_KEY`
-   - `VITE_FIREBASE_AUTH_DOMAIN`
-   - `VITE_FIREBASE_PROJECT_ID`
-   - `VITE_FIREBASE_APP_ID`
-3. Add the production Vercel domain under **Authentication → Settings → Authorized domains**.
-4. Publish the rules from [firestore.rules](firestore.rules) in **Firestore → Rules**.
-5. Each of the eight members signs in once. In **Authentication → Users**, copy that account's UID. In Firestore, create `ucl_users/{UID}` with a string field `name` whose value is that member's exact app name (Katkar, Kenkre, Samar, Sharvil, Dev, Bhavik, Hrishil, or Shiuu). Do not let members write this collection themselves.
-6. Redeploy after changing Vercel variables. The first prediction creates a document in `ucl_predictions`; the old `ucl/ucl_preds` document is not used by the new version.
+1. Keep the existing Firebase project and Firestore database. In Firestore **Rules**, publish [firestore.rules](firestore.rules). These rules deny all direct browser access; only the authenticated server API uses the Firebase Admin SDK.
+2. In Google Cloud Console, create a dedicated service account for this app and grant it the **Cloud Datastore User** role. Create a JSON key for that service account and store it privately. Do not commit the JSON file.
+3. Add these server-only environment variables in Vercel for Production (and Preview if you use it):
+   - `FIREBASE_SERVICE_ACCOUNT_JSON`: the complete service-account JSON object.
+   - `FIREBASE_PROJECT_ID`: the same project ID as in that JSON.
+   - `UCL_SESSION_SECRET`: a random secret of at least 32 bytes. Generate one locally with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`.
+   - `UCL_MEMBER_CODES`: a JSON object with one unique code for each exact app name: `Katkar`, `Kenkre`, `Samar`, `Sharvil`, `Dev`, `Bhavik`, `Hrishil`, and `Shiuu`. Example shape (replace every placeholder with a different private code):
+     `{"Katkar":"replace-me-1","Kenkre":"replace-me-2","Samar":"replace-me-3","Sharvil":"replace-me-4","Dev":"replace-me-5","Bhavik":"replace-me-6","Hrishil":"replace-me-7","Shiuu":"replace-me-8"}`
+4. Redeploy after setting or changing environment variables. Share each friend only their matching name and code, privately. The server stores hashes of redeemed codes, not the codes themselves.
+5. A successfully redeemed code cannot be reused. If someone loses access after their 30-day session expires, set a new unique code for that name in `UCL_MEMBER_CODES` and redeploy; never reuse an old code.
 
-Only allowlisted accounts can read the group predictions. Each member can create one immutable prediction document per match; Firestore rules reject edits and deletes. Do not replace the provided rules with public read/write rules.
+Do not put these secrets in `VITE_*` variables, `.env` files committed to Git, chat messages, or source code. The app rate-limits sign-in attempts and rejects cross-origin login requests. Firebase's free quotas and Vercel's free-tier limits still apply.
+The old `VITE_FIREBASE_*` browser variables are no longer used and can be removed from Vercel.
 
-Firebase Web App configuration values are intended to be used in the browser. Do not put service-account credentials or private keys in `VITE_*` variables.
-The old server-only `FIREBASE_PROJECT_ID` setting may remain in Vercel, but this version uses the four `VITE_FIREBASE_*` settings above.
+### Local development
 
-## Run locally
+The local Vite server adapts `/api/auth`, `/api/db`, and `/api/espn` to the same API handlers used by Vercel. For sign-in and shared predictions, configure the four server-only variables above in an ignored `.env.local` file. No Firebase browser configuration is needed. Without the server credentials, live UCL data still works, but sign-in and shared predictions will report a configuration error.
 
 ```powershell
 npm install
 npm run dev -- --host 127.0.0.1
 ```
 
-No `.env` file is needed for live UCL data.
-
 ## Tests
 
-Run the scoring and prediction-document mapping tests with:
+Run the scoring and prediction validation tests with:
 
 ```powershell
 npm test
 ```
-
-The suite covers match-result and exact-score points, scorer matching, grand-slam multipliers, and validation of Firestore prediction records.

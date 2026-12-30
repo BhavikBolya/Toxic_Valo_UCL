@@ -1,54 +1,8 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isMember() {
-      return request.auth != null
-        && exists(/databases/$(database)/documents/ucl_users/$(request.auth.uid));
-    }
-
-    function memberName() {
-      return get(/databases/$(database)/documents/ucl_users/$(request.auth.uid)).data.name;
-    }
-
-    match /ucl_users/{uid} {
-      allow get: if request.auth != null && request.auth.uid == uid;
-      allow list, create, update, delete: if false;
-    }
-
-    match /ucl_predictions/{predictionId} {
-      allow read: if isMember();
-      allow create: if isMember()
-        && request.resource.data.keys().hasAll([
-          'ownerUid', 'user', 'matchId', 'home', 'away', 'winner', 'hs', 'as', 'scorers'
-        ])
-        && request.resource.data.keys().hasOnly([
-          'ownerUid', 'user', 'matchId', 'home', 'away', 'winner', 'hs', 'as', 'scorers'
-        ])
-        && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.user == memberName()
-        && request.resource.data.user in [
-          'Katkar', 'Kenkre', 'Samar', 'Sharvil', 'Dev', 'Bhavik', 'Hrishil', 'Shiuu'
-        ]
-        && request.resource.data.matchId is string
-        && predictionId == request.resource.data.matchId + '_' + request.auth.uid
-        && request.resource.data.home is string
-        && request.resource.data.away is string
-        && request.resource.data.hs is int
-        && request.resource.data.hs >= 0
-        && request.resource.data['as'] is int
-        && request.resource.data['as'] >= 0
-        && request.resource.data.winner is string
-        && (
-          (request.resource.data.hs > request.resource.data['as']
-            && request.resource.data.winner == request.resource.data.home)
-          || (request.resource.data.hs < request.resource.data['as']
-            && request.resource.data.winner == request.resource.data.away)
-          || (request.resource.data.hs == request.resource.data['as']
-            && request.resource.data.winner == 'draw')
-        )
-        && request.resource.data.scorers is list
-        && request.resource.data.scorers.size() <= 40;
-      allow update, delete: if false;
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
