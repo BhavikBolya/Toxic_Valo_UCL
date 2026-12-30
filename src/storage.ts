@@ -6,12 +6,21 @@ export type StorageResult = {
 async function request(url: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(url, { ...init, credentials: "same-origin" });
   if (!response.ok) {
-    let message = `Prediction request failed (${response.status}).`;
+    const text = await response.text();
+    let message = "";
     try {
-      const body = await response.json();
-      if (typeof body.error === "string") message = body.error;
+      const body: unknown = JSON.parse(text);
+      if (typeof body === "object" && body !== null && "error" in body && typeof body.error === "string") {
+        message = body.error;
+      }
     } catch {
-      // The response may be a Vercel fallback page rather than JSON.
+      message = "";
+    }
+    if (!message) {
+      const details = text.trim().slice(0, 200);
+      message = details
+        ? `Prediction request failed (${response.status}): ${details}`
+        : `Prediction request failed (${response.status}).`;
     }
     throw new Error(message);
   }
