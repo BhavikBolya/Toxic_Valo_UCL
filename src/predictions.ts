@@ -1,5 +1,5 @@
-import { USERS } from "./users.ts";
-import type { GoalScorer } from "./football.ts";
+import { USERS } from "./users.js";
+import type { GoalScorer } from "./football.js";
 
 export type Prediction = {
   winner: string;
