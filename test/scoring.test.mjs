@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { actualResult, calculatePoints } from "../src/scoring.ts";
+
+const finishedMatch = {
+  id: "match-1",
+  fixtureId: 1,
+  home: "home",
+  away: "away",
+  date: "2026-01-01T20:00:00Z",
+  stage: "League phase",
+  status: "finished",
+  homeScore: 2,
+  awayScore: 1,
+};
+
+const prediction = (overrides = {}) => ({
+  winner: "home",
+  hs: "2",
+  as: "1",
+  scorers: [],
+  ...overrides,
+});
+
+test("points are withheld until the match is finished with a final score", () => {
+  assert.equal(calculatePoints(prediction(), { ...finishedMatch, status: "live" }), null);
+  assert.equal(calculatePoints(prediction(), { ...finishedMatch, homeScore: null }), null);
+});
+
+test("correct result scores one point and exact score adds two", () => {
+  assert.deepEqual(calculatePoints(prediction({ hs: "1", as: "0" }), finishedMatch), { points: 1, slam: false });
+  assert.deepEqual(calculatePoints(prediction(), finishedMatch), { points: 3, slam: false });
+  assert.deepEqual(calculatePoints(prediction({ winner: "away" }), finishedMatch), { points: 2, slam: false });
+});
+
+test("draws are a distinct correct result", () => {
+  const draw = { ...finishedMatch, homeScore: 1, awayScore: 1 };
+  assert.equal(actualResult(draw), "draw");
+  assert.deepEqual(calculatePoints(prediction({ winner: "draw", hs: "1", as: "1" }), draw), { points: 3, slam: false });
+  assert.deepEqual(calculatePoints(prediction({ winner: "home", hs: "1", as: "1" }), draw), { points: 2, slam: false });
+});
+
+test("correct scorer identity ignores case and diacritics, but requires the same team", () => {
+  const actual = [{ name: "Kylian Mbappé", team: "home", goals: 2 }];
+  const points = calculatePoints(
+    prediction({ hs: "1", as: "0", scorers: [{ name: "KYLIAN MBAPPE", team: "home", goals: 1 }] }),
+    finishedMatch,
+    actual,
+  );
+  assert.deepEqual(points, { points: 2, slam: false });
+  assert.deepEqual(calculatePoints(
+    prediction({ hs: "1", as: "0", scorers: [{ name: "Kylian Mbappé", team: "away", goals: 1 }] }),
+    finishedMatch,
+    actual,
+  ), { points: 1, slam: false });
+});
+
+test("goalscorer credit is per correctly identified scorer, not number of goals", () => {
+  const points = calculatePoints(
+    prediction({ hs: "1", as: "0", scorers: [{ name: "Player", team: "home", goals: 2 }] }),
+    finishedMatch,
+    [{ name: "Player", team: "home", goals: 2 }],
+  );
+  assert.deepEqual(points, { points: 2, slam: false });
+});
+
+test("grand slam doubles the whole subtotal only when exact score and a scorer are correct", () => {
+  const scorer = [{ name: "Player", team: "home", goals: 1 }];
+  assert.deepEqual(calculatePoints(
+    prediction({ scorers: scorer }),
+    finishedMatch,
+    scorer,
+  ), { points: 8, slam: true });
+  assert.deepEqual(calculatePoints(prediction(), finishedMatch, []), { points: 3, slam: false });
+  assert.deepEqual(calculatePoints(
+    prediction({ hs: "1", as: "0", scorers: scorer }),
+    finishedMatch,
+    scorer,
+  ), { points: 2, slam: false });
+});
+
+test("duplicate predictions cannot score against the same actual scorer entry twice", () => {
+  const duplicate = { name: "Player", team: "home", goals: 1 };
+  const points = calculatePoints(
+    prediction({ hs: "1", as: "0", scorers: [duplicate, duplicate] }),
+    finishedMatch,
+    [duplicate],
+  );
+  assert.deepEqual(points, { points: 2, slam: false });
+});
