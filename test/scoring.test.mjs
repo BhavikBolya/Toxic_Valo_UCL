@@ -12,6 +12,7 @@ const finishedMatch = {
   status: "finished",
   homeScore: 2,
   awayScore: 1,
+  wentToExtraTime: false,
 };
 
 const prediction = (overrides = {}) => ({
@@ -45,13 +46,13 @@ test("correct scorer identity ignores case and diacritics, but requires the same
   const points = calculatePoints(
     prediction({ hs: "1", as: "0", scorers: [{ name: "KYLIAN MBAPPE", team: "home", goals: 1 }] }),
     finishedMatch,
-    actual,
+    { scorers: actual, extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   );
   assert.deepEqual(points, { points: 2, slam: false });
   assert.deepEqual(calculatePoints(
     prediction({ hs: "1", as: "0", scorers: [{ name: "Kylian Mbappé", team: "away", goals: 1 }] }),
     finishedMatch,
-    actual,
+    { scorers: actual, extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   ), { points: 1, slam: false });
 });
 
@@ -59,7 +60,7 @@ test("goalscorer credit is per correctly identified scorer, not number of goals"
   const points = calculatePoints(
     prediction({ hs: "1", as: "0", scorers: [{ name: "Player", team: "home", goals: 2 }] }),
     finishedMatch,
-    [{ name: "Player", team: "home", goals: 2 }],
+    { scorers: [{ name: "Player", team: "home", goals: 2 }], extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   );
   assert.deepEqual(points, { points: 2, slam: false });
 });
@@ -69,13 +70,13 @@ test("grand slam doubles the whole subtotal only when exact score and a scorer a
   assert.deepEqual(calculatePoints(
     prediction({ scorers: scorer }),
     finishedMatch,
-    scorer,
+    { scorers: scorer, extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   ), { points: 8, slam: true });
-  assert.deepEqual(calculatePoints(prediction(), finishedMatch, []), { points: 3, slam: false });
+  assert.deepEqual(calculatePoints(prediction(), finishedMatch, { scorers: [], extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true }), { points: 3, slam: false });
   assert.deepEqual(calculatePoints(
     prediction({ hs: "1", as: "0", scorers: scorer }),
     finishedMatch,
-    scorer,
+    { scorers: scorer, extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   ), { points: 2, slam: false });
 });
 
@@ -84,7 +85,63 @@ test("duplicate predictions cannot score against the same actual scorer entry tw
   const points = calculatePoints(
     prediction({ hs: "1", as: "0", scorers: [duplicate, duplicate] }),
     finishedMatch,
-    [duplicate],
+    { scorers: [duplicate], extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   );
   assert.deepEqual(points, { points: 2, slam: false });
+});
+
+test("high-score predictions lose one point for each wrong scorer only above both thresholds", () => {
+  const actualEvents = {
+    scorers: [{ name: "Correct", team: "home", goals: 1 }],
+    extraTimeGoals: { home: 0, away: 0 },
+    regulationScoreAvailable: true,
+  };
+  const highScoreMatch = { ...finishedMatch, homeScore: 4, awayScore: 1 };
+  assert.deepEqual(calculatePoints(
+    prediction({ hs: 4, as: 2, scorers: [
+      { name: "Correct", team: "home", goals: 1 },
+      { name: "Wrong", team: "away", goals: 1 },
+    ] }),
+    highScoreMatch,
+    actualEvents,
+  ), { points: 1, slam: false });
+
+  const fourTotalGoals = { ...finishedMatch, homeScore: 4, awayScore: 0 };
+  assert.deepEqual(calculatePoints(
+    prediction({ hs: 4, as: 0, scorers: [{ name: "Wrong", team: "away", goals: 1 }] }),
+    fourTotalGoals,
+    actualEvents,
+  ), { points: 3, slam: false });
+
+  const noTeamOverThree = { ...finishedMatch, homeScore: 3, awayScore: 2 };
+  assert.deepEqual(calculatePoints(
+    prediction({ hs: 3, as: 2, scorers: [{ name: "Wrong", team: "away", goals: 1 }] }),
+    noTeamOverThree,
+    actualEvents,
+  ), { points: 3, slam: false });
+});
+
+test("extra-time matches score result and exact score from 90 minutes but include extra-time scorers", () => {
+  const match = {
+    ...finishedMatch,
+    homeScore: 2,
+    awayScore: 3,
+    wentToExtraTime: true,
+  };
+  const events = {
+    scorers: [{ name: "Extra-time scorer", team: "home", goals: 1 }],
+    extraTimeGoals: { home: 1, away: 0 },
+    regulationScoreAvailable: true,
+  };
+  assert.deepEqual(calculatePoints(
+    prediction({
+      winner: "away",
+      hs: 1,
+      as: 3,
+      scorers: [{ name: "Extra-time scorer", team: "home", goals: 1 }],
+    }),
+    match,
+    events,
+  ), { points: 8, slam: true });
+  assert.equal(calculatePoints(prediction(), match), null);
 });

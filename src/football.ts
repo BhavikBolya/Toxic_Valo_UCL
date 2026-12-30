@@ -12,6 +12,12 @@ export type GoalScorer = {
   goals: number;
 };
 
+export type FixtureScorers = {
+  scorers: GoalScorer[];
+  extraTimeGoals: { home: number; away: number };
+  regulationScoreAvailable: boolean;
+};
+
 export type SquadPlayer = {
   id: string;
   name: string;
@@ -32,6 +38,7 @@ export type UclMatch = {
   status: "upcoming" | "live" | "finished" | "postponed";
   homeScore: number | null;
   awayScore: number | null;
+  wentToExtraTime: boolean;
 };
 
 export type UclStanding = {
@@ -59,9 +66,9 @@ export type UclData = {
 type FixturePayload = { fixtures: UclMatch[]; teams: UclTeam[] };
 type StandingsPayload = { standings: UclStanding[] };
 type SquadPayload = { players: SquadPlayer[] };
-type EventsPayload = { scorers: GoalScorer[] };
+type EventsPayload = FixtureScorers;
 
-const CACHE_PREFIX = "ucl-espn-v1:";
+const CACHE_PREFIX = "ucl-espn-v2:";
 const FIXTURES_TTL = 30 * 60 * 1000;
 const STANDINGS_TTL = 6 * 60 * 60 * 1000;
 const TEAMS_TTL = 24 * 60 * 60 * 1000;
@@ -161,9 +168,9 @@ export async function fetchTeamSquad(teamId: number): Promise<SquadPlayer[]> {
   return payload.value.players;
 }
 
-export async function fetchFixtureScorers(fixtureId: number): Promise<GoalScorer[]> {
-  const payload = await fetchResource<EventsPayload>(`resource=events&fixture=${fixtureId}`, EVENTS_TTL);
-  return payload.value.scorers;
+export async function fetchFixtureScorers(fixtureId: number): Promise<FixtureScorers> {
+  const payload = await fetchResource<EventsPayload>(`resource=events&fixture=${fixtureId}&schema=2`, EVENTS_TTL);
+  return payload.value;
 }
 
 export function currentUclSeason(): number {

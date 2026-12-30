@@ -180,16 +180,17 @@ Every saved pick is visible to all authenticated members as soon as it is saved;
 
 ### 4.4 Scoring and leaderboard
 
-`calculatePoints()` in `src/scoring.ts` returns `null` until the match is finished and has both final scores. For a finished match:
+`calculatePoints()` in `src/scoring.ts` returns `null` until the match is finished and has the score/event data required by its prediction. For a finished match:
 
-- +1 for predicting the correct outcome (home win, away win, or draw).
-- +2 for predicting the exact score.
-- +1 for each correctly identified scorer, matching normalized player name and exact team ID. The scorer's predicted goal count does not add more points.
-- Grand Slam: if the result and exact score are correct and at least one scorer is correct, double the subtotal.
+- +1 for predicting the correct 90-minute outcome (home win, away win, or draw).
+- +2 for predicting the exact 90-minute score. For matches that reach extra time, final scores are reduced by ESPN's period-3/4 goals before checking result and exact score.
+- +1 for each correctly identified scorer, matching normalized player name and exact team ID. The scorer's predicted goal count does not add more points. Extra-time goals count; penalty-shootout kicks do not.
+- For predictions where either team is predicted to score more than 3 and the predicted total is at least 5, each incorrectly identified scorer pick is worth -1 instead of 0. Both conditions must be true. The penalty applies before the Grand Slam multiplier.
+- Grand Slam: if the 90-minute result and exact score are correct and at least one scorer is correct, double the complete subtotal, including any high-score scorer penalties.
 
-Example: exact 2–1 prediction + correct outcome = 3 points; one correctly identified scorer makes 4; Grand Slam doubles that to 8.
+Example: exact 2–1 prediction + correct outcome = 3 points; one correctly identified scorer makes 4; Grand Slam doubles that to 8. On a 2–3-after-extra-time match with a 1–3 score after 90 minutes, the 1–3 prediction is used for score/result points while scorers from both regulation and extra time are eligible.
 
-When the leaderboard is open, `App.tsx` fetches scorer events for finished fixtures with saved predictions, with at most three requests in flight. Opening a finished match also loads/retries that match's scorers. ESPN event responses use the existing 30-day cache. If scorer requests fail, the leaderboard warns that scorer points may be incomplete and tells the user to open the affected match to retry.
+When the leaderboard is open, `App.tsx` fetches scorer events for finished fixtures with saved predictions, with at most three requests in flight. Opening a finished match also loads/retries that match's scorers. ESPN event responses use the existing 30-day cache. The scorer response includes period-aware extra-time goal counts; ET and high-score predictions wait for this response before scoring. If scorer requests fail, the leaderboard warns that scorer points may be incomplete and tells the user to open the affected match to retry.
 
 ## 5. Environment and deployment
 

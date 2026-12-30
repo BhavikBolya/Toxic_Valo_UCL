@@ -87,6 +87,8 @@ async function loadFixtures(season: number) {
 
     const statusName = competition?.status?.type?.name || event.status?.type?.name || "STATUS_SCHEDULED";
     const state = competition?.status?.type?.state || event.status?.type?.state;
+    const statusPeriod = Number(competition?.status?.period ?? event.status?.period ?? 0);
+    const wentToExtraTime = statusPeriod > 2 || /AET|FINAL_PEN|EXTRA_TIME|PENALT/i.test(statusName);
     let status = "upcoming";
     if (["STATUS_FULL_TIME", "STATUS_FINAL", "STATUS_ENDED"].includes(statusName) || state === "post") status = "finished";
     else if (["STATUS_IN_PROGRESS", "STATUS_HALFTIME", "STATUS_FIRST_HALF", "STATUS_SECOND_HALF", "STATUS_EXTRA_TIME", "STATUS_PENALTIES"].includes(statusName) || state === "in") status = "live";
@@ -105,6 +107,7 @@ async function loadFixtures(season: number) {
       status,
       homeScore,
       awayScore,
+      wentToExtraTime,
     };
   };
 
@@ -223,18 +226,38 @@ export default async function handler(req: Request, res: Response) {
     const fixture = Number(req.query?.fixture);
     if (!Number.isSafeInteger(fixture) || fixture <= 0) return res.status(400).json({ error: "A valid fixture ID is required." });
     const payload = await fetchJson(`${ESPN_SITE}/summary?event=${fixture}`);
+    const competition = payload.header?.competitions?.[0];
+    const competitors = competition?.competitors || [];
+    const homeTeamId = String(competitors.find((competitor: any) => competitor.homeAway === "home")?.team?.id || "");
+    const awayTeamId = String(competitors.find((competitor: any) => competitor.homeAway === "away")?.team?.id || "");
+    const statusName = competition?.status?.type?.name || "";
+    const statusPeriod = Number(competition?.status?.period ?? 0);
+    const wentToExtraTime = statusPeriod > 2 || /AET|FINAL_PEN|EXTRA_TIME|PENALT/i.test(statusName);
     const scorers: Array<{ name: string; team: string; goals: number }> = [];
+    const extraTimeGoals = { home: 0, away: 0 };
+    let regulationScoreAvailable = true;
     for (const event of payload.keyEvents || []) {
       if (!event.scoringPlay) continue;
+      const period = Number(event.period?.number ?? event.period);
+      const hasPeriod = Number.isFinite(period) && period >= 1;
+      if (!hasPeriod) {
+        if (wentToExtraTime) regulationScoreAvailable = false;
+      }
+      if (hasPeriod && period > 4) continue;
+      const team = event.team?.id ? String(event.team.id) : "";
+      if (hasPeriod && period > 2 && wentToExtraTime) {
+        if (team === homeTeamId) extraTimeGoals.home += 1;
+        else if (team === awayTeamId) extraTimeGoals.away += 1;
+        else regulationScoreAvailable = false;
+      }
       const participant = event.participants?.find((item: any) => item.athlete?.displayName);
       const name = participant?.athlete?.displayName;
-      const team = event.team?.id ? String(event.team.id) : "";
       if (!name || !team) continue;
       const existing = scorers.find((scorer) => scorer.name === name && scorer.team === team);
       if (existing) existing.goals += 1;
       else scorers.push({ name, team, goals: 1 });
     }
-    return res.status(200).json({ scorers });
+    return res.status(200).json({ scorers, extraTimeGoals, regulationScoreAvailable });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown ESPN data error";
     return res.status(502).json({ error: `ESPN UCL data is unavailable: ${message}` });

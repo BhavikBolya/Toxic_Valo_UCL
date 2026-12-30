@@ -70,7 +70,11 @@ test("historical fixture responses exclude other seasons and skip current scoreb
       ],
     }],
   });
+
   const historicEvent = event("401", season, "1", "2");
+  historicEvent.competitions[0].status = { period: 4, type: { name: "STATUS_FINAL_AET", state: "post" } };
+  historicEvent.competitions[0].competitors[0].score = "2";
+  historicEvent.competitions[0].competitors[1].score = "3";
   const currentEvent = event("402", activeSeason(), "3", "4");
   let scoreboardCalls = 0;
   globalThis.fetch = async (input) => {
@@ -98,7 +102,56 @@ test("historical fixture responses exclude other seasons and skip current scoreb
 
     assert.equal(res.code, 200);
     assert.deepEqual(res.body.fixtures.map((match) => match.id), ["401"]);
+    assert.equal(res.body.fixtures[0].wentToExtraTime, true);
     assert.equal(scoreboardCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("completed extra-time events return all scorers and separate extra-time goals", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      header: {
+        competitions: [{
+          status: { period: 4, type: { name: "STATUS_FINAL_AET" } },
+          competitors: [
+            { homeAway: "home", team: { id: "86" } },
+            { homeAway: "away", team: { id: "363" } },
+          ],
+        }],
+      },
+      keyEvents: [
+        {
+          scoringPlay: true,
+          period: { number: 2 },
+          team: { id: "363" },
+          participants: [{ athlete: { displayName: "Timo Werner" } }],
+        },
+        {
+          scoringPlay: true,
+          period: { number: 3 },
+          team: { id: "86" },
+          participants: [{ athlete: { displayName: "Karim Benzema" } }],
+        },
+      ],
+    }),
+  });
+  try {
+    const res = responseCapture();
+    await handler({ method: "GET", query: { resource: "events", fixture: "633241" } }, res);
+
+    assert.equal(res.code, 200);
+    assert.deepEqual(res.body, {
+      scorers: [
+        { name: "Timo Werner", team: "363", goals: 1 },
+        { name: "Karim Benzema", team: "86", goals: 1 },
+      ],
+      extraTimeGoals: { home: 1, away: 0 },
+      regulationScoreAvailable: true,
+    });
   } finally {
     globalThis.fetch = originalFetch;
   }

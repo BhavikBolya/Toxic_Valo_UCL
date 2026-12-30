@@ -6,6 +6,7 @@ import {
   fetchTeamSquad,
   fetchUclData,
   groupSquadPlayers,
+  type FixtureScorers,
   type GoalScorer,
   type SquadPlayer,
   type UclData,
@@ -100,7 +101,7 @@ export default function App() {
   const [squadTeam, setSquadTeam] = useState<number | null>(null);
   const [squads, setSquads] = useState<Record<number, SquadPlayer[]>>({});
   const [squadLoading, setSquadLoading] = useState(false);
-  const [scoreEvents, setScoreEvents] = useState<Record<string, GoalScorer[]>>({});
+  const [scoreEvents, setScoreEvents] = useState<Record<string, FixtureScorers>>({});
   const [eventsError, setEventsError] = useState<Record<string, string>>({});
   const [toast, setToast] = useState("");
   const dataRequestVersion = useRef(0);
@@ -431,7 +432,7 @@ export default function App() {
       const prediction = predictions[predictionKey(match.id, name)];
       if (!prediction) continue;
       predicted += 1;
-      const result = calculatePoints(prediction, match, scoreEvents[match.id] || []);
+      const result = calculatePoints(prediction, match, scoreEvents[match.id]);
       if (result) {
         points += result.points;
         played += 1;
@@ -578,10 +579,10 @@ export default function App() {
               return value ? [{ name, value }] : [];
             });
             const isOpen = selectedMatch === match.id;
-            const points = prediction ? calculatePoints(prediction, match, scoreEvents[match.id] || []) : null;
+            const points = prediction ? calculatePoints(prediction, match, scoreEvents[match.id]) : null;
             return <article key={match.id} style={{ ...panel, marginBottom: 6, padding: 12 }}>
               <button onClick={() => toggleMatch(match)} style={{ display: "block", width: "100%", padding: 0, textAlign: "left", border: 0, color: "inherit", background: "transparent", cursor: "pointer" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", color: "#7986cb", fontSize: 9, marginBottom: 9 }}><span>{match.stage}</span><span>{match.status === "live" ? "● LIVE" : match.status === "finished" ? "FT" : localTime(match.date)}</span></div>
+                <div style={{ display: "flex", justifyContent: "space-between", color: "#7986cb", fontSize: 9, marginBottom: 9 }}><span>{match.stage}</span><span>{match.status === "live" ? "● LIVE" : match.status === "finished" ? match.wentToExtraTime ? "AET" : "FT" : localTime(match.date)}</span></div>
                 <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", gap: 8 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 7, minWidth: 0 }}><TeamBadge team={home} /><span style={{ fontSize: 12, fontWeight: 700 }}>{home?.name || "Loading team"}</span></div>
                   <strong style={{ fontSize: 18 }}>{match.homeScore !== null && match.awayScore !== null ? `${match.homeScore} – ${match.awayScore}` : "vs"}</strong>
@@ -615,7 +616,11 @@ export default function App() {
                     })}
                   <div style={{ marginTop: 6, color: "#7986cb", fontSize: 9 }}>Locked picks refresh while this match is open.</div>
                 </div>
-                {match.status === "finished" && <div style={{ marginTop: 8, color: "#9fa8da", fontSize: 10 }}>Actual goalscorers: {eventsError[match.id] || (scoreEvents[match.id] ? scoreEvents[match.id].map((goal) => `${goal.name}${goal.goals > 1 ? ` ×${goal.goals}` : ""}`).join(", ") || "No goals" : "Loading…")}</div>}
+                {match.status === "finished" && <div style={{ marginTop: 8, color: "#9fa8da", fontSize: 10 }}>
+                  {match.wentToExtraTime && scoreEvents[match.id]?.regulationScoreAvailable && <div>90-minute score: {match.homeScore! - scoreEvents[match.id].extraTimeGoals.home}–{match.awayScore! - scoreEvents[match.id].extraTimeGoals.away} · extra-time scorers count</div>}
+                  {match.wentToExtraTime && scoreEvents[match.id] && !scoreEvents[match.id].regulationScoreAvailable && <div>90-minute score unavailable from ESPN; score points are withheld.</div>}
+                  Actual goalscorers: {eventsError[match.id] || (scoreEvents[match.id] ? scoreEvents[match.id].scorers.map((goal) => `${goal.name}${goal.goals > 1 ? ` ×${goal.goals}` : ""}`).join(", ") || "No goals" : "Loading…")}
+                </div>}
                 {!prediction && match.status === "upcoming" && <div style={{ marginTop: 12, borderTop: "1px solid rgba(255,255,255,.07)", paddingTop: 10 }}>
                   <div style={{ display: "flex", gap: 5, marginBottom: 8 }}>
                     {[{ id: match.home, label: home?.name || "Home" }, { id: "draw", label: "Draw" }, { id: match.away, label: away?.name || "Away" }].map((option) => <button key={option.id} onClick={() => setWinner(option.id)} style={{ ...button, flex: 1, borderColor: winner === option.id ? "#7986cb" : undefined }}>{option.label}</button>)}
@@ -668,7 +673,7 @@ export default function App() {
       </section>}
       {view === "leaderboard" && <section>
         <h2 style={{ fontSize: 15, textAlign: "center" }}>FRIENDS LEADERBOARD · {data.season}/{String(data.season + 1).slice(-2)}</h2>
-        <div style={{ ...panel, marginBottom: 10, color: "#9fa8da", fontSize: 10 }}>Season totals are separate; switching seasons never combines points. Scorer points load automatically for completed matches and totals may update while they load. 1 pt correct result · 2 pts exact score · 1 pt per correct goalscorer · exact result + score + scorer = double points.</div>
+        <div style={{ ...panel, marginBottom: 10, color: "#9fa8da", fontSize: 10 }}>Season totals are separate; switching seasons never combines points. Scorer points load automatically for completed matches and totals may update while they load. 1 pt correct 90-minute result · 2 pts exact 90-minute score · 1 pt per correct scorer · high-score predictions (a team over 3 and 5+ total) lose 1 pt per wrong scorer. Extra-time goals count as scorers; exact result + score + scorer = double points.</div>
         {leaderboardScoreErrors > 0 && <div role="alert" style={{ ...panel, marginBottom: 5, color: "#ffb74d", fontSize: 10 }}>Actual goalscorers could not load for {leaderboardScoreErrors} match{leaderboardScoreErrors === 1 ? "" : "es"}; scorer points may be incomplete. Open the affected match to retry.</div>}
         {!leaderboard.some((row) => row.predicted > 0) && <div style={{ ...panel, marginBottom: 5, color: "#9fa8da", fontSize: 11, textAlign: "center" }}>No predictions have been recorded for this season.</div>}
         {leaderboard.map((row, index) => <div key={row.name} style={{ ...panel, display: "flex", alignItems: "center", gap: 9, padding: 10, marginBottom: 5 }}>
