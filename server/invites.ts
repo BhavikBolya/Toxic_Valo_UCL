@@ -1,7 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { FieldValue } from "firebase-admin/firestore";
-import { USERS } from "../src/users";
-import { getAdminFirestore } from "./firebaseAdmin";
+import { USERS } from "../src/users.js";
+import { getAdminFirestore } from "./firebaseAdmin.js";
 
 export class InviteCodeUsedError extends Error {}
 

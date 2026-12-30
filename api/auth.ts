@@ -1,18 +1,18 @@
-import { USERS } from "../src/users";
+import { USERS } from "../src/users.js";
 import {
   InviteCodeUsedError,
   redeemInviteCode,
-} from "../server/invites";
-import type { ApiRequest, ApiResponse } from "../server/http";
-import { header, isSameOrigin } from "../server/http";
-import { LoginRateLimitError, recordLoginAttempt } from "../server/rateLimit";
+} from "../server/invites.js";
+import type { ApiRequest, ApiResponse } from "../server/http.js";
+import { header, isSameOrigin } from "../server/http.js";
+import { LoginRateLimitError, recordLoginAttempt } from "../server/rateLimit.js";
 import {
   clearSessionCookie,
   createSession,
   requestIsSecure,
   sessionName,
   setSessionCookie,
-} from "../server/session";
+} from "../server/session.js";
 
 type AuthBody = {
   action?: unknown;

@@ -3,11 +3,11 @@ import {
   predictionDocumentId,
   validatePredictionRecord,
   type Prediction,
-} from "../src/predictions";
-import { getAdminFirestore } from "../server/firebaseAdmin";
-import type { ApiRequest, ApiResponse } from "../server/http";
-import { isSameOrigin } from "../server/http";
-import { sessionName } from "../server/session";
+} from "../src/predictions.js";
+import { getAdminFirestore } from "../server/firebaseAdmin.js";
+import type { ApiRequest, ApiResponse } from "../server/http.js";
+import { isSameOrigin } from "../server/http.js";
+import { sessionName } from "../server/session.js";
 
 type DbBody = {
   action?: unknown;

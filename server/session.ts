@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { USERS } from "../src/users.ts";
-import type { ApiRequest, ApiResponse } from "./http.ts";
-import { header } from "./http.ts";
+import { USERS } from "../src/users.js";
+import type { ApiRequest, ApiResponse } from "./http.js";
+import { header } from "./http.js";
 
 const COOKIE_NAME = "ucl_session";
 const SESSION_SECONDS = 30 * 24 * 60 * 60;
