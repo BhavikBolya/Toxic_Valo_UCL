@@ -189,7 +189,7 @@ Every saved pick is visible to all authenticated members as soon as it is saved;
 
 Example: exact 2–1 prediction + correct outcome = 3 points; one correctly identified scorer makes 4; Grand Slam doubles that to 8.
 
-`App.tsx` fetches scorer events when a finished match is opened. The leaderboard itself uses whatever scorer events have been loaded into the current browser session. Therefore open every finished match with predictions before treating the scorer portion of the leaderboard as complete. The leaderboard UI currently explains this.
+When the leaderboard is open, `App.tsx` fetches scorer events for finished fixtures with saved predictions, with at most three requests in flight. Opening a finished match also loads/retries that match's scorers. ESPN event responses use the existing 30-day cache. If scorer requests fail, the leaderboard warns that scorer points may be incomplete and tells the user to open the affected match to retry.
 
 ## 5. Environment and deployment
 
@@ -245,12 +245,6 @@ Codes are compared in constant time, and attempts are rate-limited to 30 per IP 
 The fixture loader catches individual team-schedule errors and continues with an empty list; scoreboard date failures are also ignored. This is resilient, but a response can look successful while silently missing fixtures.
 
 **Next step:** report completeness/partial-failure metadata (without discarding usable fixtures), add a timeout and bounded concurrency, and surface a stale/partial-data notice in the UI.
-
-### Medium priority: scorer-event loading is on demand
-
-The app only fetches actual scorers for a finished match after the user opens that match. Until then, its leaderboard can omit scorer points for that match.
-
-**Next step:** consider a controlled loader for finished matches that have predictions, with concurrency limits and existing 30-day caching. Preserve a visible retry/error state for provider failures.
 
 ### Medium priority: test the Vercel functions as functions
 

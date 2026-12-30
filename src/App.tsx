@@ -103,6 +103,8 @@ export default function App() {
   const [scoreEvents, setScoreEvents] = useState<Record<string, GoalScorer[]>>({});
   const [eventsError, setEventsError] = useState<Record<string, string>>({});
   const [toast, setToast] = useState("");
+  const dataRequestVersion = useRef(0);
+  const scoreEventRequests = useRef(new Set<string>());
 
   const teams = useMemo(() => new Map(data.teams.map((team) => [String(team.id), team])), [data.teams]);
   const refreshFootball = useCallback(async (force = false) => {
@@ -242,15 +244,67 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (!selected || selected.status !== "finished" || scoreEvents[selected.id]) return;
-    let active = true;
+    if (!selected || selected.status !== "finished" || scoreEvents[selected.id] || scoreEventRequests.current.has(selected.id)) return;
+    const matchId = selected.id;
+    scoreEventRequests.current.add(matchId);
     void fetchFixtureScorers(selected.fixtureId)
-      .then((goals) => { if (active) setScoreEvents((current) => ({ ...current, [selected.id]: goals })); })
+      .then((goals) => {
+        setScoreEvents((current) => ({ ...current, [matchId]: goals }));
+        setEventsError((current) => {
+          if (!current[matchId]) return current;
+          const next = { ...current };
+          delete next[matchId];
+          return next;
+        });
+      })
       .catch((error: unknown) => {
-        if (active) setEventsError((current) => ({ ...current, [selected.id]: error instanceof Error ? error.message : "Goalscorers are unavailable." }));
-      });
-    return () => { active = false; };
+        setEventsError((current) => ({ ...current, [matchId]: error instanceof Error ? error.message : "Goalscorers are unavailable." }));
+      })
+      .finally(() => scoreEventRequests.current.delete(matchId));
   }, [selected, scoreEvents]);
+
+  useEffect(() => {
+    if (view !== "leaderboard") return;
+    let active = true;
+    const pending = data.fixtures.filter((match) =>
+      match.status === "finished" &&
+      match.homeScore !== null &&
+      match.awayScore !== null &&
+      USERS.some((name) => predictions[predictionKey(match.id, name)]) &&
+      !scoreEvents[match.id] &&
+      !eventsError[match.id] &&
+      !scoreEventRequests.current.has(match.id),
+    );
+    let nextIndex = 0;
+    const loadNext = async () => {
+      while (active && nextIndex < pending.length) {
+        const match = pending[nextIndex];
+        nextIndex += 1;
+        if (scoreEventRequests.current.has(match.id)) continue;
+        scoreEventRequests.current.add(match.id);
+        try {
+          const goals = await fetchFixtureScorers(match.fixtureId);
+          setScoreEvents((current) => ({ ...current, [match.id]: goals }));
+          setEventsError((current) => {
+            if (!current[match.id]) return current;
+            const next = { ...current };
+            delete next[match.id];
+            return next;
+          });
+        } catch (error) {
+          setEventsError((current) => ({
+            ...current,
+            [match.id]: error instanceof Error ? error.message : "Goalscorers are unavailable.",
+          }));
+        } finally {
+          scoreEventRequests.current.delete(match.id);
+        }
+      }
+    };
+    const workerCount = Math.min(Math.max(0, 3 - scoreEventRequests.current.size), pending.length);
+    void Promise.all(Array.from({ length: workerCount }, () => loadNext()));
+    return () => { active = false; };
+  }, [data.fixtures, eventsError, predictions, scoreEvents, view]);
 
   const flash = (message: string) => {
     setToast(message);
@@ -390,6 +444,9 @@ export default function App() {
     () => availablePredictionSeasons(predictions, activeSeason),
     [activeSeason, predictions],
   );
+  const leaderboardScoreErrors = data.fixtures.filter((match) =>
+    eventsError[match.id] && USERS.some((name) => predictions[predictionKey(match.id, name)]),
+  ).length;
   const selectSeason = (season: number) => {
     if (season === selectedSeason) return;
     dataRequestVersion.current += 1;
@@ -610,8 +667,10 @@ export default function App() {
         </div>}
       </section>}
       {view === "leaderboard" && <section>
-        <h2 style={{ fontSize: 15, textAlign: "center" }}>FRIENDS LEADERBOARD</h2>
-        <div style={{ ...panel, marginBottom: 10, color: "#9fa8da", fontSize: 10 }}>1 pt correct result · 2 pts exact score · 1 pt per correct goalscorer · exact result + score + scorer = double points. Open a finished match to fetch goalscorers and complete its scorer points.</div>
+        <h2 style={{ fontSize: 15, textAlign: "center" }}>FRIENDS LEADERBOARD · {data.season}/{String(data.season + 1).slice(-2)}</h2>
+        <div style={{ ...panel, marginBottom: 10, color: "#9fa8da", fontSize: 10 }}>Season totals are separate; switching seasons never combines points. Scorer points load automatically for completed matches and totals may update while they load. 1 pt correct result · 2 pts exact score · 1 pt per correct goalscorer · exact result + score + scorer = double points.</div>
+        {leaderboardScoreErrors > 0 && <div role="alert" style={{ ...panel, marginBottom: 5, color: "#ffb74d", fontSize: 10 }}>Actual goalscorers could not load for {leaderboardScoreErrors} match{leaderboardScoreErrors === 1 ? "" : "es"}; scorer points may be incomplete. Open the affected match to retry.</div>}
+        {!leaderboard.some((row) => row.predicted > 0) && <div style={{ ...panel, marginBottom: 5, color: "#9fa8da", fontSize: 11, textAlign: "center" }}>No predictions have been recorded for this season.</div>}
         {leaderboard.map((row, index) => <div key={row.name} style={{ ...panel, display: "flex", alignItems: "center", gap: 9, padding: 10, marginBottom: 5 }}>
           <strong style={{ width: 25, color: index === 0 ? "#ffd700" : "#9fa8da" }}>{index + 1}</strong><span style={{ width: 28, height: 28, borderRadius: "50%", display: "grid", placeItems: "center", background: COLORS[USERS.indexOf(row.name)], fontWeight: 700 }}>{row.name[0]}</span>
           <div style={{ flex: 1 }}><strong>{row.name}</strong><div style={{ color: "#7986cb", fontSize: 9 }}>{row.predicted} predicted · {row.played} finished{row.slams ? ` · ${row.slams} grand slam${row.slams > 1 ? "s" : ""}` : ""}</div></div><strong style={{ fontSize: 18 }}>{row.points}</strong><small style={{ color: "#7986cb" }}>PTS</small>
