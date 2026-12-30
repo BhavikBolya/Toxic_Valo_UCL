@@ -65,7 +65,7 @@ test("goalscorer credit is per correctly identified scorer, not number of goals"
   assert.deepEqual(points, { points: 2, slam: false });
 });
 
-test("grand slam doubles the whole subtotal only when exact score and a scorer are correct", () => {
+test("grand slam doubles the whole subtotal only when exact score and every predicted scorer are correct", () => {
   const scorer = [{ name: "Player", team: "home", goals: 1 }];
   assert.deepEqual(calculatePoints(
     prediction({ scorers: scorer }),
@@ -73,6 +73,20 @@ test("grand slam doubles the whole subtotal only when exact score and a scorer a
     { scorers: scorer, extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true },
   ), { points: 8, slam: true });
   assert.deepEqual(calculatePoints(prediction(), finishedMatch, { scorers: [], extraTimeGoals: { home: 0, away: 0 }, regulationScoreAvailable: true }), { points: 3, slam: false });
+  assert.deepEqual(calculatePoints(
+    prediction({
+      scorers: [
+        { name: "Player", team: "home", goals: 1 },
+        { name: "Incorrect", team: "away", goals: 1 },
+      ],
+    }),
+    finishedMatch,
+    {
+      scorers: [{ name: "Player", team: "home", goals: 1 }],
+      extraTimeGoals: { home: 0, away: 0 },
+      regulationScoreAvailable: true,
+    },
+  ), { points: 4, slam: false });
   assert.deepEqual(calculatePoints(
     prediction({ hs: "1", as: "0", scorers: scorer }),
     finishedMatch,

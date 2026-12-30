@@ -27,6 +27,7 @@ export function calculatePoints(
     (predictedHome > 3 || predictedAway > 3) && predictedHome + predictedAway >= 5;
   if ((match.wentToExtraTime || highScorePrediction) && !actualEvents) return null;
   if (match.wentToExtraTime && !actualEvents?.regulationScoreAvailable) return null;
+  const predictedScorers = prediction.scorers || [];
 
   const regulationHomeScore = match.homeScore - (match.wentToExtraTime ? actualEvents?.extraTimeGoals.home || 0 : 0);
   const regulationAwayScore = match.awayScore - (match.wentToExtraTime ? actualEvents?.extraTimeGoals.away || 0 : 0);
@@ -40,7 +41,7 @@ export function calculatePoints(
   let scorerPoints = 0;
   let correctScorerCount = 0;
   const used = new Set<number>();
-  for (const predicted of prediction.scorers || []) {
+  for (const predicted of predictedScorers) {
     const index = (actualEvents?.scorers || []).findIndex((actual, i) =>
       !used.has(i) &&
       actual.team === predicted.team &&
@@ -57,7 +58,11 @@ export function calculatePoints(
   }
 
   points += scorerPoints;
-  const slam = exact && prediction.winner === result && correctScorerCount > 0;
+  const slam =
+    exact &&
+    prediction.winner === result &&
+    predictedScorers.length > 0 &&
+    correctScorerCount === predictedScorers.length;
   if (slam) points *= 2;
   return { points, slam };
 }

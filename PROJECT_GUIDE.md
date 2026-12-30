@@ -186,7 +186,7 @@ Every saved pick is visible to all authenticated members as soon as it is saved;
 - +2 for predicting the exact 90-minute score. For matches that reach extra time, final scores are reduced by ESPN's period-3/4 goals before checking result and exact score.
 - +1 for each correctly identified scorer, matching normalized player name and exact team ID. The scorer's predicted goal count does not add more points. Extra-time goals count; penalty-shootout kicks do not.
 - For predictions where either team is predicted to score more than 3 and the predicted total is at least 5, each incorrectly identified scorer pick is worth -1 instead of 0. Both conditions must be true. The penalty applies before the Grand Slam multiplier.
-- Grand Slam: if the 90-minute result and exact score are correct and at least one scorer is correct, double the complete subtotal, including any high-score scorer penalties.
+- Grand Slam: if the 90-minute result and exact score are correct and every predicted scorer pick is correct (with at least one scorer pick), double the complete subtotal, including any high-score scorer penalties.
 
 Example: exact 2–1 prediction + correct outcome = 3 points; one correctly identified scorer makes 4; Grand Slam doubles that to 8. On a 2–3-after-extra-time match with a 1–3 score after 90 minutes, the 1–3 prediction is used for score/result points while scorers from both regulation and extra time are eligible.
 
