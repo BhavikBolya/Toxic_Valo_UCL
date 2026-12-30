@@ -2,8 +2,8 @@ import type { GoalScorer, UclMatch } from "./football";
 
 export type ScoringPrediction = {
   winner: string;
-  hs: string;
-  as: string;
+  hs: string | number;
+  as: string | number;
   scorers?: GoalScorer[];
 };
 

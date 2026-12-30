@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import storage from "./storage";
+import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signOut, type User as FirebaseUser } from "firebase/auth";
+import { doc, getDoc } from "firebase/firestore";
 import {
   currentUclSeason,
   fetchFixtureScorers,
@@ -11,12 +12,11 @@ import {
   type UclTeam,
 } from "./football";
 import { calculatePoints, actualResult } from "./scoring";
+import { auth, firebaseConfigured, firestore } from "./firebase";
+import { createPrediction, loadPredictions, predictionKey, type Predictions } from "./predictions";
+import { COLORS, USERS } from "./users";
 
-const USERS = ["Katkar", "Kenkre", "Samar", "Sharvil", "Dev", "Bhavik", "Hrishil", "Shiuu"];
-const COLORS = ["#e91e63", "#9c27b0", "#3f51b5", "#00bcd4", "#4caf50", "#ff9800", "#f44336", "#8bc34a"];
 const EMPTY_DATA: UclData = { fixtures: [], teams: [], standings: [], season: currentUclSeason(), lastUpdated: 0 };
-type Prediction = { winner: string; hs: string; as: string; scorers: GoalScorer[]; user: string; matchId: string };
-type Predictions = Record<string, Prediction>;
 type View = "matches" | "standings" | "leaderboard";
 type MatchTab = "upcoming" | "completed";
 
@@ -57,12 +57,11 @@ function localTime(date: string): string {
   return new Date(date).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-function predictionKey(matchId: string, user: string): string {
-  return `${matchId}_${user}`;
-}
-
 export default function App() {
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [user, setUser] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [authMessage, setAuthMessage] = useState("");
   const [view, setView] = useState<View>("matches");
   const [matchTab, setMatchTab] = useState<MatchTab>("upcoming");
   const [data, setData] = useState<UclData>(EMPTY_DATA);
@@ -99,37 +98,76 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const initialize = async () => {
-      const [predictionResult, liveResult] = await Promise.allSettled([
-        storage.get("ucl_preds"),
-        fetchUclData(currentUclSeason()),
-      ]);
-      if (!active) return;
-      if (predictionResult.status === "fulfilled") {
-        try {
-          if (predictionResult.value.value) setPredictions(JSON.parse(predictionResult.value.value));
-          if (!predictionResult.value.shared) setStorageWarning(predictionResult.value.error || "Predictions are stored on this device only.");
-        } catch {
-          setStorageWarning("Saved predictions could not be read.");
-        }
-      } else {
-        setStorageWarning("Could not load shared predictions.");
-      }
-      if (liveResult.status === "fulfilled") {
-        setData(liveResult.value);
-      } else {
-        setFootballError(liveResult.reason instanceof Error ? liveResult.reason.message : "Could not load live UCL data.");
-      }
-      setLoading(false);
-    };
-    void initialize();
+    void refreshFootball();
     const interval = window.setInterval(() => void refreshFootball(), 5 * 60 * 1000);
+    return () => window.clearInterval(interval);
+  }, [refreshFootball]);
+
+  useEffect(() => {
+    if (!firebaseConfigured || !auth || !firestore) {
+      setAuthMessage("Firebase is not configured. Add the VITE_FIREBASE_* web app settings and redeploy.");
+      setAuthLoading(false);
+      return;
+    }
+
+    const database = firestore;
+    let active = true;
+    let authGeneration = 0;
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      if (!active) return;
+      const currentGeneration = ++authGeneration;
+      setFirebaseUser(currentUser);
+      setUser(null);
+      setPredictions({});
+      setAuthMessage("");
+      setStorageWarning("");
+
+      if (!currentUser) {
+        setAuthLoading(false);
+        return;
+      }
+
+      setAuthLoading(true);
+      void (async () => {
+        try {
+          const membership = await getDoc(doc(database, "ucl_users", currentUser.uid));
+          if (!active || currentGeneration !== authGeneration) return;
+          if (!membership.exists()) {
+            setAuthMessage(`This account is not approved. Ask the app admin to add Firebase UID ${currentUser.uid} to the ucl_users allowlist.`);
+            return;
+          }
+
+          const name = membership.data().name;
+          if (typeof name !== "string" || !USERS.includes(name)) {
+            setAuthMessage("This account's allowlist entry has an invalid name. Contact the app admin.");
+            return;
+          }
+
+          setUser(name);
+          try {
+            const loaded = await loadPredictions(database);
+            if (active && currentGeneration === authGeneration) setPredictions(loaded);
+          } catch (error) {
+            if (active && currentGeneration === authGeneration) {
+              setStorageWarning(error instanceof Error ? error.message : "Could not load shared predictions.");
+            }
+          }
+        } catch (error) {
+          if (active && currentGeneration === authGeneration) {
+            setAuthMessage(error instanceof Error ? error.message : "Could not verify this account with Firestore.");
+          }
+        } finally {
+          if (active && currentGeneration === authGeneration) setAuthLoading(false);
+        }
+      })();
+    });
+
     return () => {
       active = false;
-      window.clearInterval(interval);
+      authGeneration += 1;
+      unsubscribe();
     };
-  }, [refreshFootball]);
+  }, []);
 
   const selected = data.fixtures.find((match) => match.id === selectedMatch);
   const loadSquad = async (teamId: number) => {
@@ -162,8 +200,27 @@ export default function App() {
     window.setTimeout(() => setToast(""), 3500);
   };
 
+  const handleGoogleSignIn = async () => {
+    if (!auth) return;
+    setAuthMessage("");
+    try {
+      await signInWithPopup(auth, new GoogleAuthProvider());
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? `Google sign-in failed: ${error.message}` : "Google sign-in failed.");
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (!auth) return;
+    try {
+      await signOut(auth);
+    } catch (error) {
+      setAuthMessage(error instanceof Error ? `Sign-out failed: ${error.message}` : "Sign-out failed.");
+    }
+  };
+
   const savePrediction = async () => {
-    if (!user || !selected || !winner || homeScore === "" || awayScore === "") return;
+    if (!user || !firebaseUser || !firestore || !selected || !winner || homeScore === "" || awayScore === "") return;
     const total = Number(homeScore) + Number(awayScore);
     if (!Number.isInteger(Number(homeScore)) || !Number.isInteger(Number(awayScore)) || Number(homeScore) < 0 || Number(awayScore) < 0) {
       flash("Enter a valid score.");
@@ -184,16 +241,28 @@ export default function App() {
     }
     const next = {
       ...predictions,
-      [key]: { winner, hs: homeScore, as: awayScore, scorers, user, matchId: selected.id },
+      [key]: {
+        winner,
+        hs: Number(homeScore),
+        as: Number(awayScore),
+        scorers,
+        user,
+        matchId: selected.id,
+        home: selected.home,
+        away: selected.away,
+      },
     };
     try {
-      const result = await storage.set("ucl_preds", JSON.stringify(next));
+      await createPrediction(firestore, firebaseUser.uid, user, next[key]);
       setPredictions(next);
-      setStorageWarning(result.shared ? "" : result.error || "This prediction is saved on this device only.");
+      setStorageWarning("");
       setSelectedMatch(null);
-      flash(result.shared ? "Prediction saved and shared!" : "Saved on this device only; shared storage is unavailable.");
+      flash("Prediction saved and shared!");
     } catch (error) {
-      flash(error instanceof Error ? `Prediction could not be saved: ${error.message}` : "Prediction could not be saved.");
+      const message = error instanceof Error ? error.message : "Unknown Firestore error.";
+      flash(message.includes("permission-denied")
+        ? "Firestore denied this prediction. Check that your UID is allowlisted and the rules are published."
+        : `Prediction could not be saved: ${message}`);
     }
   };
 
@@ -263,7 +332,7 @@ export default function App() {
     }
   };
 
-  if (loading) {
+  if (loading || authLoading) {
     return <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#0a0e27", color: "white", fontFamily: "system-ui" }}>Loading UCL data…</main>;
   }
 
@@ -271,9 +340,11 @@ export default function App() {
     return <main style={{ minHeight: "100vh", display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center", padding: 20, background: "linear-gradient(180deg,#0a0e27,#141833,#0d1025)", color: "white", fontFamily: "system-ui" }}>
       <div style={{ textAlign: "center", marginBottom: 22 }}><div style={{ color: "#7986cb", letterSpacing: 3, fontSize: 10 }}>UEFA CHAMPIONS LEAGUE · {data.season}/{String(data.season + 1).slice(-2)}</div><h1 style={{ margin: "8px 0", fontSize: 32 }}>PREDICTOR</h1></div>
       {footballError && <p role="alert" style={{ ...panel, maxWidth: 420, color: "#ffb74d", fontSize: 12 }}>{footballError}</p>}
-      {storageWarning && <p style={{ ...panel, maxWidth: 420, color: "#ffb74d", fontSize: 12 }}>{storageWarning}</p>}
-      <p style={{ color: "#9fa8da", fontSize: 12 }}>Who's predicting?</p>
-      <div style={{ width: "100%", maxWidth: 340 }}>{USERS.map((name, index) => <button key={name} onClick={() => setUser(name)} style={{ ...button, width: "100%", display: "flex", alignItems: "center", gap: 10, padding: 11, marginBottom: 5, textAlign: "left" }}><span style={{ width: 28, height: 28, borderRadius: "50%", background: COLORS[index], display: "grid", placeItems: "center", fontWeight: 700 }}>{name[0]}</span>{name}</button>)}</div>
+      {authMessage && <p role="alert" style={{ ...panel, maxWidth: 420, color: "#ffb74d", fontSize: 12 }}>{authMessage}</p>}
+      {firebaseUser && <p style={{ color: "#9fa8da", fontSize: 12 }}>Signed in as {firebaseUser.email || firebaseUser.uid}</p>}
+      <p style={{ color: "#9fa8da", fontSize: 12 }}>Sign in with an approved Google account to continue.</p>
+      <button disabled={!firebaseConfigured || !auth} onClick={() => void handleGoogleSignIn()} style={{ ...button, width: "100%", maxWidth: 340, padding: 12, fontWeight: 700 }}>Continue with Google</button>
+      {firebaseUser && <button onClick={() => void handleSignOut()} style={{ ...button, width: "100%", maxWidth: 340, marginTop: 8 }}>Sign out</button>}
     </main>;
   }
 
@@ -282,7 +353,7 @@ export default function App() {
     {toast && <div role="status" style={{ position: "fixed", zIndex: 5, top: 12, left: "50%", transform: "translateX(-50%)", background: "#283593", padding: "10px 16px", borderRadius: 9, fontSize: 12 }}>{toast}</div>}
     <header style={{ position: "sticky", top: 0, zIndex: 2, padding: "12px 16px", background: "rgba(15,20,54,.96)", borderBottom: "1px solid rgba(255,255,255,.06)" }}>
       <div style={{ maxWidth: 720, margin: "auto", display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <strong><span style={{ color: "#7986cb" }}>UCL</span> PREDICTOR</strong><span style={{ fontSize: 12, color: "#9fa8da" }}>{user} <button onClick={() => setUser(null)} style={{ ...button, padding: "4px 8px", marginLeft: 7 }}>Switch</button></span>
+        <strong><span style={{ color: "#7986cb" }}>UCL</span> PREDICTOR</strong><span style={{ fontSize: 12, color: "#9fa8da" }}>{user} <button onClick={() => void handleSignOut()} style={{ ...button, padding: "4px 8px", marginLeft: 7 }}>Sign out</button></span>
       </div>
     </header>
     <section style={{ maxWidth: 720, margin: "auto", padding: "12px 14px" }}>

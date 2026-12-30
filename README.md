@@ -29,11 +29,25 @@ Vercel caches successful responses through `s-maxage` and `stale-while-revalidat
 
 ## Shared predictions
 
-Set `FIREBASE_PROJECT_ID` in Vercel for shared Firestore prediction storage. Predictions are keyed by ESPN fixture ID. If shared storage is unavailable, the app uses the current browser as a device-only fallback.
+Shared predictions use Firebase Authentication and Firestore's web SDK. Google sign-in is required; the app no longer uses the unauthenticated `/api/db` proxy.
 
-The warning text `Storage API returned an invalid response` (or `Shared storage is not configured`) means the app is working, but shared predictions are not. It does not mean ESPN fixtures, standings, or squads are broken. Configure `FIREBASE_PROJECT_ID`, ensure the Firebase/Firestore database is in Native mode, and confirm the REST rules permit the `ucl/ucl_preds` and `ucl/ucl_matches` documents.
+### Firebase setup
 
-The group identity is a convenience selector, not authentication. The app is not designed to secure private or sensitive data.
+1. In Firebase Console, enable **Authentication → Google** and register a Firebase Web App.
+2. Add the Web App's values to Vercel (Production and Preview as needed). For local development, put the same values in an ignored `.env.local` file:
+   - `VITE_FIREBASE_API_KEY`
+   - `VITE_FIREBASE_AUTH_DOMAIN`
+   - `VITE_FIREBASE_PROJECT_ID`
+   - `VITE_FIREBASE_APP_ID`
+3. Add the production Vercel domain under **Authentication → Settings → Authorized domains**.
+4. Publish the rules from [firestore.rules](firestore.rules) in **Firestore → Rules**.
+5. Each of the eight members signs in once. In **Authentication → Users**, copy that account's UID. In Firestore, create `ucl_users/{UID}` with a string field `name` whose value is that member's exact app name (Katkar, Kenkre, Samar, Sharvil, Dev, Bhavik, Hrishil, or Shiuu). Do not let members write this collection themselves.
+6. Redeploy after changing Vercel variables. The first prediction creates a document in `ucl_predictions`; the old `ucl/ucl_preds` document is not used by the new version.
+
+Only allowlisted accounts can read the group predictions. Each member can create one immutable prediction document per match; Firestore rules reject edits and deletes. Do not replace the provided rules with public read/write rules.
+
+Firebase Web App configuration values are intended to be used in the browser. Do not put service-account credentials or private keys in `VITE_*` variables.
+The old server-only `FIREBASE_PROJECT_ID` setting may remain in Vercel, but this version uses the four `VITE_FIREBASE_*` settings above.
 
 ## Run locally
 
@@ -46,10 +60,10 @@ No `.env` file is needed for live UCL data.
 
 ## Tests
 
-Run the scoring and prediction-storage tests with:
+Run the scoring and prediction-document mapping tests with:
 
 ```powershell
 npm test
 ```
 
-The suite covers match-result and exact-score points, scorer matching, grand-slam multipliers, Firestore proxy request handling, and device-only fallback behavior.
+The suite covers match-result and exact-score points, scorer matching, grand-slam multipliers, and validation of Firestore prediction records.
