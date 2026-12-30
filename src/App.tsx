@@ -55,6 +55,23 @@ function localTime(date: string): string {
   return new Date(date).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
+async function readApiResponse(response: Response): Promise<Record<string, unknown>> {
+  const text = await response.text();
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    const details = text.trim().slice(0, 200);
+    throw new Error(details
+      ? `Server returned an unexpected response (${response.status}): ${details}`
+      : `Server returned an empty response (${response.status}).`);
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Server returned an invalid response (${response.status}).`);
+  }
+  return value as Record<string, unknown>;
+}
+
 export default function App() {
   const [user, setUser] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -109,8 +126,8 @@ export default function App() {
       try {
         const response = await fetch("/api/auth", { credentials: "same-origin" });
         if (response.status === 401) return;
-        const body = await response.json();
-        if (!response.ok) throw new Error(body.error || `Session check failed (${response.status}).`);
+        const body = await readApiResponse(response);
+        if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : `Session check failed (${response.status}).`);
         if (typeof body.name !== "string" || !USERS.includes(body.name)) {
           throw new Error("The server returned an invalid session.");
         }
@@ -177,8 +194,11 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: "login", name: loginName, code: loginCode }),
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || `Sign-in failed (${response.status}).`);
+      const body = await readApiResponse(response);
+      if (!response.ok) throw new Error(typeof body.error === "string" ? body.error : `Sign-in failed (${response.status}).`);
+      if (typeof body.name !== "string" || !USERS.includes(body.name)) {
+        throw new Error("The server returned an invalid sign-in response.");
+      }
       setUser(body.name);
       setLoginCode("");
       try {
