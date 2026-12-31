@@ -1,6 +1,7 @@
 import {
   mapPredictionDocuments,
   predictionDocumentId,
+  scorerTotalsMatchTeamScores,
   validatePredictionRecord,
   type Prediction,
 } from "../src/predictions.js";
@@ -146,6 +147,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     for (const prediction of ownPredictions) {
       const current = existing[predictionDocumentId(prediction.matchId, name)];
       if (!current) {
+        if (!scorerTotalsMatchTeamScores(prediction)) {
+          return res.status(400).json({ error: "Goalscorer picks must match each team's predicted score." });
+        }
         newPredictions.push(prediction);
       } else if (!samePrediction(current, prediction)) {
         return res.status(409).json({ error: "Predictions are locked after submission." });

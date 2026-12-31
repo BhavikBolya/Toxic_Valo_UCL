@@ -23,6 +23,18 @@ export function predictionDocumentId(matchId: string, user: string): string {
   return predictionKey(matchId, user);
 }
 
+export function scorerTotalsMatchTeamScores(
+  prediction: Pick<Prediction, "hs" | "as" | "home" | "away" | "scorers">,
+): boolean {
+  const homeGoals = prediction.scorers
+    .filter((scorer) => scorer.team === prediction.home)
+    .reduce((sum, scorer) => sum + scorer.goals, 0);
+  const awayGoals = prediction.scorers
+    .filter((scorer) => scorer.team === prediction.away)
+    .reduce((sum, scorer) => sum + scorer.goals, 0);
+  return homeGoals === prediction.hs && awayGoals === prediction.as;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }

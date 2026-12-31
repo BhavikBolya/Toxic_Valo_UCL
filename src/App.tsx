@@ -368,13 +368,15 @@ export default function App() {
 
   const savePrediction = async () => {
     if (!user || !selected || !winner || homeScore === "" || awayScore === "") return;
-    const total = Number(homeScore) + Number(awayScore);
     if (!Number.isInteger(Number(homeScore)) || !Number.isInteger(Number(awayScore)) || Number(homeScore) < 0 || Number(awayScore) < 0) {
       flash("Enter a valid score.");
       return;
     }
-    if (total !== scorers.reduce((sum, scorer) => sum + scorer.goals, 0)) {
-      flash("Add a goalscorer for every predicted goal.");
+    if (
+      scorerGoalsForTeam(selected.home) !== Number(homeScore) ||
+      scorerGoalsForTeam(selected.away) !== Number(awayScore)
+    ) {
+      flash("Goalscorer picks must match each team's predicted score.");
       return;
     }
     if (actualResult({ ...selected, homeScore: Number(homeScore), awayScore: Number(awayScore) }) !== winner) {
@@ -415,6 +417,16 @@ export default function App() {
   };
 
   const addScorer = (name: string, team: string) => {
+    if (!selected) return;
+    const teamScore = team === selected.home
+      ? Number(homeScore)
+      : team === selected.away
+        ? Number(awayScore)
+        : 0;
+    if (scorerGoalsForTeam(team) >= teamScore) {
+      flash(`${teams.get(team)?.name || "This team"} has reached its predicted goal limit.`);
+      return;
+    }
     setScorers((current) => {
       const found = current.find((scorer) => scorer.name === name && scorer.team === team);
       return found
@@ -422,6 +434,10 @@ export default function App() {
         : [...current, { name, team, goals: 1 }];
     });
   };
+
+  const scorerGoalsForTeam = (teamId: string) => scorers
+    .filter((scorer) => scorer.team === teamId)
+    .reduce((sum, scorer) => sum + scorer.goals, 0);
 
   const leaderboard = useMemo(() => USERS.map((name) => {
     let points = 0;
@@ -631,6 +647,9 @@ export default function App() {
                     <label style={{ display: "grid", gap: 4, color: "#9fa8da", fontSize: 10 }}>{away?.code}<input type="number" min="0" max="20" value={awayScore} onChange={(event) => { setAwayScore(event.target.value); if (event.target.value !== "" && homeScore !== "") setWinner(Number(homeScore) > Number(event.target.value) ? match.home : Number(homeScore) < Number(event.target.value) ? match.away : "draw"); }} style={input} /></label>
                   </div>
                   <div style={{ display: "flex", gap: 5, margin: "8px 0" }}>{[match.home, match.away].map((id) => <button key={id} onClick={() => void loadSquad(Number(id))} style={{ ...button, flex: 1, borderColor: squadTeam === Number(id) ? "#7986cb" : undefined }}>{teams.get(id)?.name || "Club"} squad</button>)}</div>
+                  <div style={{ marginBottom: 7, color: "#9fa8da", fontSize: 9 }}>
+                    Scorer goals: {teams.get(match.home)?.code || "Home"} {scorerGoalsForTeam(match.home)}/{homeScore || 0} · {teams.get(match.away)?.code || "Away"} {scorerGoalsForTeam(match.away)}/{awayScore || 0}
+                  </div>
                   {squadLoading && <div style={{ color: "#9fa8da", fontSize: 10 }}>Loading club squad…</div>}
                   <div style={{ maxHeight: 190, overflowY: "auto", display: "grid", gap: 7 }}>
                     {squadGroups.map(({ position, players }) => <div key={position}>
@@ -639,7 +658,9 @@ export default function App() {
                         {players.map((player) => {
                           const teamId = String(squadTeam || Number(match.home));
                           const selectedScorer = scorers.find((item) => item.name === player.name && item.team === teamId);
-                          return <button key={player.id} title={`${player.position}${player.jersey ? ` · #${player.jersey}` : ""}`} onClick={() => addScorer(player.name, teamId)} style={{ ...button, padding: "5px 7px", fontSize: 10 }}>
+                          const teamScore = teamId === match.home ? Number(homeScore) : teamId === match.away ? Number(awayScore) : 0;
+                          const atGoalLimit = scorerGoalsForTeam(teamId) >= teamScore;
+                          return <button key={player.id} disabled={atGoalLimit} title={`${player.position}${player.jersey ? ` · #${player.jersey}` : ""}`} onClick={() => addScorer(player.name, teamId)} style={{ ...button, padding: "5px 7px", fontSize: 10 }}>
                             {player.jersey ? `#${player.jersey} ` : ""}{player.name} {selectedScorer ? `×${selectedScorer.goals} +` : "+"}
                           </button>;
                         })}
@@ -647,7 +668,7 @@ export default function App() {
                     </div>)}
                   </div>
                   {!!scorers.length && <div style={{ display: "flex", flexWrap: "wrap", gap: 5, margin: "8px 0" }}>{scorers.map((scorer) => <span key={`${scorer.team}-${scorer.name}`} style={{ ...panel, padding: "4px 7px", fontSize: 10 }}>{scorer.name} ×{scorer.goals} <button onClick={() => setScorers((items) => items.flatMap((item) => item === scorer ? (item.goals > 1 ? [{ ...item, goals: item.goals - 1 }] : []) : [item]))} style={{ ...button, padding: "1px 5px" }}>−</button></span>)}</div>}
-                  <button disabled={!winner || homeScore === "" || awayScore === "" || (Number(homeScore) + Number(awayScore) !== scorers.reduce((sum, scorer) => sum + scorer.goals, 0))} onClick={() => void savePrediction()} style={{ ...button, width: "100%", background: "#283593", fontWeight: 700 }}>🔒 Submit prediction</button>
+                  <button disabled={!winner || homeScore === "" || awayScore === "" || scorerGoalsForTeam(match.home) !== Number(homeScore) || scorerGoalsForTeam(match.away) !== Number(awayScore)} onClick={() => void savePrediction()} style={{ ...button, width: "100%", background: "#283593", fontWeight: 700 }}>🔒 Submit prediction</button>
                   <p style={{ color: "#7986cb", fontSize: 9, textAlign: "center" }}>Predictions lock when submitted. Deadline: kickoff at {localTime(match.date)} your local time.</p>
                 </div>}
               </>}

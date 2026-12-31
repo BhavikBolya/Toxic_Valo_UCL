@@ -160,6 +160,8 @@ Firestore collection and IDs:
 
 The former `ucl/ucl_preds` document is not migrated or read by this version. New predictions go only to `ucl_predictions`.
 
+The scorer goal totals must match each team's predicted score separately. The app disables further scorer additions once a team reaches its predicted goals, and the server verifies the per-team totals before saving a new prediction. Existing locked records remain readable.
+
 `GET /api/db?key=ucl_preds` requires a valid session and returns a JSON response whose `value` is itself a JSON-encoded prediction map. `storage.ts` parses that value. Adding `matchId` to the query asks Firestore for only that fixture's predictions (up to the eight known members); omitting it returns the full collection. Prediction documents created before season tagging are assigned the active season on first read; this is a metadata-only migration and does not change locked picks.
 
 The season selector applies to fixtures, standings, and the leaderboard. New prediction documents store the ESPN season year and the server checks it against the official fixture summary. The leaderboard only totals fixtures for the selected season, never all seasons together. The active season is always listed; previous seasons appear only when at least one saved prediction has that season.

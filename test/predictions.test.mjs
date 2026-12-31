@@ -5,6 +5,7 @@ import {
   mapPredictionDocuments,
   predictionDocumentId,
   predictionKey,
+  scorerTotalsMatchTeamScores,
 } from "../src/predictions.ts";
 
 const record = {
@@ -41,6 +42,27 @@ test("rejects malformed or mis-owned prediction records rather than silently loa
     () => mapPredictionDocuments([{ id: "match-42_Shiuu", data: { ...record, hs: 1 } }]),
     /does not match its stored score/,
   );
+});
+
+test("scorer goal totals must match each predicted team's score", () => {
+  const prediction = {
+    ...record,
+    home: "home-team",
+    away: "away-team",
+    hs: 3,
+    as: 2,
+    scorers: [
+      { name: "Home scorer", team: "home-team", goals: 3 },
+      { name: "Away scorer", team: "away-team", goals: 2 },
+    ],
+  };
+  assert.equal(scorerTotalsMatchTeamScores(prediction), true);
+  assert.equal(scorerTotalsMatchTeamScores({
+    ...prediction,
+    scorers: [
+      { name: "Home scorer", team: "home-team", goals: 5 },
+    ],
+  }), false);
 });
 
 test("season options include only the active season and seasons with saved predictions", () => {
