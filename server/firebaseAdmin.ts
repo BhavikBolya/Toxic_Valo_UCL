@@ -8,8 +8,15 @@ type FirebaseServiceAccountJson = {
 };
 
 let database: Firestore | undefined;
+let testDatabase: Firestore | undefined;
+
+/** Test-only override for `getAdminFirestore`. Production behavior is unchanged unless called. */
+export function setFirestoreForTesting(database: Firestore | undefined): void {
+  testDatabase = database;
+}
 
 export function getAdminFirestore(): Firestore {
+  if (testDatabase !== undefined) return testDatabase;
   if (database) return database;
 
   const rawAccount = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
